@@ -69,7 +69,7 @@ export async function middleware(request: NextRequest) {
   const path = request.nextUrl.pathname;
   if (
     path.startsWith("/guest") || path.startsWith("/shower") || path.startsWith("/laundry") || path.startsWith("/services") ||
-    path.startsWith("/api/oauth") || path.startsWith("/oauth")
+    path.startsWith("/api/oauth") || path.startsWith("/oauth") || path.startsWith("/kiosk")
   ) {
     const ip = clientIpFromHeaders(request.headers);
     if (!checkRateLimit(ip)) {

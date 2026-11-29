@@ -9,6 +9,8 @@ import { arrivedNotCheckedInWhere, openReservationWhere, overdueStayWhere } from
 import { mqttClient } from "@/lib/mqtt-client";
 import { isHiddenSetting, maskSettingValue } from "@/lib/mcp/redact";
 import { readLogTail } from "@/lib/mcp/tools/logs";
+import { ARRIVALS_SNAPSHOT_KEY, GUESTS_SNAPSHOT_KEY, readFeedSnapshot, type FeedSnapshot } from "@/lib/booking/sync";
+import type { ArrivalEntry, BookingEntry, RawBookingRow } from "@/lib/booking/types";
 import {
   expiredReservationWhere,
   registerReadOnlyTool,
@@ -249,8 +251,55 @@ export function registerSystemTools(server: McpServer, ctx: McpToolContext): voi
             expectedCheckOut: s.expectedCheckOut,
           })),
         },
+        feeds: await feedOverview(),
         recentLogs: logs?.entries ?? [],
       };
     },
   });
+}
+
+/**
+ * What the last fetches from the booking system contained, without guest
+ * data: row counts, which raw fields (data-* attributes, columns) rows carry,
+ * and example values only for id-like fields. Used to wire up new fields
+ * (e.g. the booking-product id the tablet check-in needs).
+ */
+async function feedOverview() {
+  const describe = (snap: FeedSnapshot<{ raw?: RawBookingRow }> | null) => {
+    if (!snap) return null;
+    const keys = new Map<string, string | null>();
+    let maxCells = 0;
+    for (const r of snap.rows) {
+      for (const [k, v] of Object.entries(r.raw?.attributes ?? {})) {
+        if (!keys.has(k)) keys.set(k, /(^|-)id$|id$/i.test(k) && /^\d+$/.test(v) ? v : null);
+      }
+      maxCells = Math.max(maxCells, r.raw?.cells.length ?? 0);
+    }
+    return {
+      fetchedAt: snap.fetchedAt,
+      from: snap.from ?? null,
+      to: snap.to ?? null,
+      error: snap.error ?? null,
+      rows: snap.rows.length,
+      attributeKeys: Object.fromEntries(keys),
+      maxColumns: maxCells,
+      linkPatterns: [...new Set(snap.rows.flatMap((r) => r.raw?.links ?? []).map((l) => l.replace(/\d+/g, "#")))].slice(0, 20),
+    };
+  };
+  const [guests, arrivals] = await Promise.all([
+    readFeedSnapshot<BookingEntry>(GUESTS_SNAPSHOT_KEY),
+    readFeedSnapshot<ArrivalEntry>(ARRIVALS_SNAPSHOT_KEY),
+  ]);
+  return {
+    guests: describe(guests),
+    arrivals: arrivals
+      ? {
+          ...describe(arrivals),
+          withBookingId: arrivals.rows.filter((r) => r.bookingId).length,
+          withBookingProductId: arrivals.rows.filter((r) => r.bookingProductId).length,
+          withPhone: arrivals.rows.filter((r) => r.phone).length,
+          withDates: arrivals.rows.filter((r) => r.arrival && r.departure).length,
+        }
+      : null,
+  };
 }

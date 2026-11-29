@@ -25,6 +25,45 @@ export interface BookingEntry {
   country: string;
   checkIn: string;   // YYYY-MM-DD
   checkOut: string;  // YYYY-MM-DD
+  /** Everything the booking system sent for this row, for the master-data view. */
+  raw?: RawBookingRow;
+}
+
+/**
+ * One table row from the booking system, kept verbatim: every data-* attribute,
+ * each cell's text and the links in the row. The typed fields above are parsed
+ * from this; the raw form shows staff (and us) everything that is available.
+ */
+export interface RawBookingRow {
+  attributes: Record<string, string>;
+  cells: string[];
+  links: string[];
+}
+
+/** A booking arriving in a date range (Danplanner's "Ankomster" list). */
+export interface ArrivalEntry {
+  bookingId: string | null;
+  /** Needed to check the booking in on Danplanner (Checkin/OverviewPost). */
+  bookingProductId: string | null;
+  bookingNumber: string | null;
+  unitName: string;
+  productName: string;
+  guestName: string;
+  country: string;
+  phone: string;
+  arrival: string | null;   // YYYY-MM-DD
+  departure: string | null; // YYYY-MM-DD
+  raw: RawBookingRow;
+}
+
+/** A resource on Danplanner's site map (Map/GetMapPoints). */
+export interface MapPoint {
+  id: string;
+  name: string;
+  /** Map coordinates as Danplanner sends them (Leaflet CRS.Simple: lat is negative). */
+  lon: number;
+  lat: number;
+  raw: Record<string, unknown>;
 }
 
 export interface BookingProvider {
@@ -33,6 +72,12 @@ export interface BookingProvider {
   getResourceTypes(): Promise<BookingResourceType[]>;
   getResources(typeId: string): Promise<BookingResource[]>;
   getBookings(productType?: "all" | "tourist" | "seasonal"): Promise<BookingEntry[]>;
+  /** Bookings arriving between two dates (inclusive, YYYY-MM-DD). */
+  getArrivals?(from: string, to: string): Promise<ArrivalEntry[]>;
+  /** Check a booking in on the booking system (e.g. from the self check-in tablet). */
+  checkInBooking?(bookingId: string, bookingProductId: string): Promise<{ ok: boolean; error?: string }>;
+  /** Resources on the site map, optionally only those free for the given stay. */
+  getMapPoints?(opts: { companyId: string; arrival: string; departure: string; productId?: string; onlyAvailable: boolean }): Promise<MapPoint[]>;
 }
 
 export interface BookingLoginResult {

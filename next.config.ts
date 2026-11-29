@@ -16,6 +16,8 @@ const nextConfig: NextConfig = {
       { source: "/admin", headers: noFrame },
       { source: "/login", headers: noFrame },
       { source: "/oauth/:path*", headers: noFrame },
+      { source: "/kiosk", headers: noFrame },
+      { source: "/kiosk/:path*", headers: noFrame },
     ];
   },
 

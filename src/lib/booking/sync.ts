@@ -8,8 +8,9 @@ import { prisma } from "../prisma";
 import { readGlobalSettings } from "../settings";
 import { logger } from "../logger";
 import { arrivedNotCheckedInWhere, startOfToday } from "../booking-status";
-import type { BookingEntry, BookingProvider } from "./types";
+import type { ArrivalEntry, BookingEntry, BookingProvider } from "./types";
 import { parseBookingRef } from "../booking-ref";
+import { siteDayKey, siteDayStart } from "../format";
 import {
   SYNC_FIELD_LABELS,
   bookingDayToDate,
@@ -278,6 +279,66 @@ async function applyBookings(
   return { created, updated, skipped, conflicts, missing, total: bookings.length };
 }
 
+// ── Snapshots of what the booking system sent ─────────────────
+// The full rows (every field, raw attributes included) from the last fetch,
+// for Indstillinger → Booking → Danplanner-data and the self check-in tablet.
+
+export const GUESTS_SNAPSHOT_KEY = "_dp_feed_guests";
+export const ARRIVALS_SNAPSHOT_KEY = "_dp_feed_arrivals";
+const SNAPSHOT_MAX_ROWS = 400;
+/** Arrivals are fetched for today and this many days ahead. */
+export const ARRIVALS_DAYS_AHEAD = 7;
+
+export interface FeedSnapshot<T> {
+  fetchedAt: string;
+  from?: string;
+  to?: string;
+  rows: T[];
+  error?: string;
+}
+
+async function saveFeedSnapshot<T>(key: string, rows: T[], extra: Partial<FeedSnapshot<T>> = {}): Promise<void> {
+  const snapshot: FeedSnapshot<T> = { fetchedAt: new Date().toISOString(), ...extra, rows: rows.slice(0, SNAPSHOT_MAX_ROWS) };
+  try {
+    await writeSettings([{ key, value: JSON.stringify(snapshot) }]);
+  } catch (e) {
+    logger.error("danplanner", `Snapshot ${key} kunne ikke gemmes`, e instanceof Error ? e.message : e);
+  }
+}
+
+export async function readFeedSnapshot<T>(key: string): Promise<FeedSnapshot<T> | null> {
+  const row = await prisma.globalSetting.findUnique({ where: { key } });
+  if (!row?.value) return null;
+  try {
+    return JSON.parse(row.value) as FeedSnapshot<T>;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Fetch today's and the coming week's arrivals (when the provider supports
+ * it) and keep them as a snapshot. Never throws — a failure is recorded in
+ * the snapshot so the master-data view can show it.
+ */
+export async function refreshArrivalsSnapshot(provider: BookingProvider): Promise<FeedSnapshot<ArrivalEntry> | null> {
+  if (!provider.getArrivals) return null;
+  const from = siteDayKey(new Date())!;
+  const to = siteDayKey(siteDayStart(new Date(), ARRIVALS_DAYS_AHEAD))!;
+  try {
+    const rows = await provider.getArrivals(from, to);
+    const snap: FeedSnapshot<ArrivalEntry> = { fetchedAt: new Date().toISOString(), from, to, rows };
+    await saveFeedSnapshot(ARRIVALS_SNAPSHOT_KEY, rows, { from, to });
+    return snap;
+  } catch (e) {
+    const error = e instanceof Error ? e.message : String(e);
+    logger.warn("danplanner", "Ankomster kunne ikke hentes", error);
+    const previous = await readFeedSnapshot<ArrivalEntry>(ARRIVALS_SNAPSHOT_KEY);
+    await saveFeedSnapshot(ARRIVALS_SNAPSHOT_KEY, previous?.rows ?? [], { from, to, error });
+    return null;
+  }
+}
+
 async function writeSettings(entries: Array<{ key: string; value: string }>): Promise<void> {
   for (const s of entries) {
     await prisma.globalSetting.upsert({ where: { key: s.key }, update: { value: s.value }, create: s });
@@ -307,6 +368,8 @@ export async function syncBookingsWithProvider(
   try {
     const bookings = await provider.getBookings(productType);
     result = await applyBookings(bookings, providerName, productType === "all");
+    await saveFeedSnapshot(GUESTS_SNAPSHOT_KEY, bookings);
+    await refreshArrivalsSnapshot(provider);
   } catch (e) {
     result = { ...empty, error: e instanceof Error ? e.message : String(e) };
   }

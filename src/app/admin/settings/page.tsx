@@ -5,6 +5,8 @@ import { CabinHardwareForm } from "@/components/admin/cabin-hardware-form";
 import { ChangePasswordForm } from "@/components/admin/change-password-form";
 import { SystemStatus } from "@/components/admin/system-status";
 import { SettingsTabs } from "@/components/admin/settings-tabs";
+import { DanplannerDataPanel } from "@/components/admin/danplanner-data-panel";
+import { KioskSettings } from "@/components/admin/kiosk-settings";
 import { ResourceTypesManager } from "@/components/admin/resource-types-manager";
 import { PageShell, PageHeader } from "@/components/admin/admin-ui";
 import { McpSettings } from "@/components/admin/mcp-settings";
@@ -122,7 +124,13 @@ export default async function SettingsPage() {
           notifications: <NotificationSettings settings={settings} />,
           payment: <PaymentSettings settings={settings} />,
           accounting: <AccountingSettings settings={settings} />,
-          booking: <BookingSettings settings={settings} resourceTypes={resourceTypes.map((rt) => ({ id: rt.id, name: rt.name, externalId: rt.externalId, externalProvider: rt.externalProvider }))} />,
+          booking: (
+            <div className="space-y-6">
+              <BookingSettings settings={settings} resourceTypes={resourceTypes.map((rt) => ({ id: rt.id, name: rt.name, externalId: rt.externalId, externalProvider: rt.externalProvider }))} />
+              <DanplannerDataPanel />
+              <KioskSettings />
+            </div>
+          ),
           guest: <GuestPortalSettings settings={settings} />,
           hardware: hardwareContent,
           mcp: <McpSettings state={mcpState} />,

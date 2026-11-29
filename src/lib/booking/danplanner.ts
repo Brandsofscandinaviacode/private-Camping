@@ -1,4 +1,4 @@
-import type { BookingProvider, BookingEntry, BookingLoginResult, BookingVerifyResult } from "./types";
+import type { ArrivalEntry, BookingProvider, BookingEntry, BookingLoginResult, BookingVerifyResult, MapPoint, RawBookingRow } from "./types";
 import { logger } from "../logger";
 
 // A hanging Danplanner request would otherwise stall the whole cron tick.
@@ -432,11 +432,12 @@ export async function danplannerVerify2FA(
 
 function parseBookings(html: string): BookingEntry[] {
   const bookings: BookingEntry[] = [];
-  const rowRegex = /<tr\s+class="bookingItem"[^>]*>([\s\S]*?)<\/tr>/g;
+  const rowRegex = /<tr\s+class="bookingItem"([^>]*)>([\s\S]*?)<\/tr>/g;
   let match: RegExpExecArray | null;
 
   while ((match = rowRegex.exec(html)) !== null) {
-    const row = match[1];
+    const row = match[2];
+    const raw = rawRow(match[1], row);
 
     const bookingIdMatch = row.match(/data-bookingid="(\d+)"/);
     const customerIdMatch = row.match(/data-customerid="(\d+)"/);
@@ -492,11 +493,138 @@ function parseBookings(html: string): BookingEntry[] {
       country: decodeHtmlEntities(countryMatch?.[1] || ""),
       checkIn: arrivalDate,
       checkOut: depDate,
+      raw,
     });
   }
 
   return bookings;
 }
+
+// ── Generic row capture ───────────────────────────────────────
+// Danplanner renders its lists as HTML tables. Besides the fields we parse,
+// keep everything a row carries (data-* attributes, cell texts, links), so the
+// master-data view can show it and new fields can be picked up without
+// guessing at markup we haven't seen.
+
+function cellText(html: string): string {
+  return decodeHtmlEntities(html.replace(/<br\s*\/?>/gi, " ").replace(/<[^>]+>/g, " ")).replace(/\s+/g, " ").trim();
+}
+
+/** data-* attributes (first occurrence wins), cell texts and links of one row. */
+export function rawRow(trAttrs: string, inner: string): RawBookingRow {
+  const attributes: Record<string, string> = {};
+  for (const m of `${trAttrs} ${inner}`.matchAll(/\bdata-([\w-]+)\s*=\s*"([^"]*)"/g)) {
+    const key = m[1].toLowerCase();
+    if (!(key in attributes)) attributes[key] = decodeHtmlEntities(m[2]).slice(0, 300);
+  }
+  // Images carry the guest's country as title/alt (flag icons).
+  for (const m of inner.matchAll(/<img[^>]*\b(?:title|alt)="([^"]+)"/g)) {
+    if (!("img-title" in attributes)) attributes["img-title"] = decodeHtmlEntities(m[1]);
+  }
+  // Inline handlers often carry ids (e.g. a check-in button's onclick).
+  for (const m of inner.matchAll(/\bonclick\s*=\s*"([^"]*)"/g)) {
+    const key = `onclick${Object.keys(attributes).filter((k) => k.startsWith("onclick")).length || ""}`;
+    attributes[key] = decodeHtmlEntities(m[1]).slice(0, 300);
+  }
+  const cells = [...inner.matchAll(/<td\b[^>]*>([\s\S]*?)<\/td>/g)].map((m) => cellText(m[1]).slice(0, 300));
+  const links = [...new Set([...inner.matchAll(/\bhref="([^"#][^"]*)"/g)].map((m) => decodeHtmlEntities(m[1])))].slice(0, 10);
+  return { attributes, cells, links };
+}
+
+/** Every <tr> that has cells, captured raw (header rows have only <th>). */
+export function parseRowsGeneric(html: string): RawBookingRow[] {
+  const rows: RawBookingRow[] = [];
+  for (const m of html.matchAll(/<tr\b([^>]*)>([\s\S]*?)<\/tr>/g)) {
+    if (!/<td\b/.test(m[2])) continue;
+    rows.push(rawRow(m[1], m[2]));
+  }
+  return rows;
+}
+
+const pad2 = (n: number) => String(n).padStart(2, "0");
+
+/** "05-12" (day-month) → ISO date, rolling into next year after `afterIso`. */
+function dayMonthToIso(dm: string, refIso: string, afterIso?: string): string | null {
+  const m = /^(\d{1,2})[-./](\d{1,2})$/.exec(dm.trim());
+  if (!m) return null;
+  const day = Number(m[1]);
+  const month = Number(m[2]);
+  let year = Number(refIso.slice(0, 4));
+  let iso = `${year}-${pad2(month)}-${pad2(day)}`;
+  const floor = afterIso ?? refIso.slice(0, 8) + "01";
+  // A date before the reference month belongs to next year (e.g. 02-01 in a December list).
+  if (iso < floor.slice(0, 7) + "-01") {
+    year += 1;
+    iso = `${year}-${pad2(month)}-${pad2(day)}`;
+  }
+  return iso;
+}
+
+/**
+ * Best-effort typed view of an "Ankomster" row. The markup isn't documented,
+ * so each field is looked for in a few likely places; the raw row is kept
+ * alongside so anything missed is still visible.
+ */
+export function arrivalFromRaw(raw: RawBookingRow, rowHtml: string, rangeStartIso: string): ArrivalEntry {
+  const a = raw.attributes;
+  const attr = (...re: RegExp[]) => {
+    for (const r of re) {
+      const key = Object.keys(a).find((k) => r.test(k));
+      if (key && a[key]) return a[key];
+    }
+    return null;
+  };
+
+  let bookingId = attr(/^bookingid$/, /^booking-id$/);
+  if (!bookingId) {
+    const link = raw.links.find((l) => /\/Booking\/(?:Edit|Details?)\/(\d+)/i.test(l));
+    bookingId = link ? /\/(\d+)/.exec(link.split(/Booking\//i)[1] ?? "")?.[1] ?? null : null;
+  }
+  if (!bookingId) bookingId = /bookingId["']?\s*[:=]\s*["']?(\d+)/i.exec(rowHtml)?.[1] ?? null;
+
+  let bookingProductId = attr(/^bookingproductid$/, /^booking-product-id$/, /^bookingproduct-?id$/);
+  if (!bookingProductId) bookingProductId = /bookingProductId["']?\s*[:=]\s*["']?(\d+)/i.exec(rowHtml)?.[1] ?? null;
+  if (!bookingProductId) {
+    // e.g. onclick="checkIn(411128, 449266)": the second number is the booking product.
+    const pair = Object.entries(a).find(([k, v]) => k.startsWith("onclick") && /check/i.test(v));
+    const nums = pair ? /(\d{4,})\D+(\d{4,})/.exec(pair[1]) : null;
+    if (nums) {
+      if (!bookingId) bookingId = nums[1];
+      bookingProductId = nums[2];
+    }
+  }
+
+  const unitCell = raw.cells.find((c) => /^.+\(.+\)$/.test(c)) ?? "";
+  const unitMatch = /^(.+?)\s*\((.+)\)$/.exec(unitCell);
+  const unitIdx = raw.cells.indexOf(unitCell);
+  const dateCell = raw.cells.find((c) => (c.match(/\b\d{1,2}-\d{1,2}\b/g) ?? []).length >= 2) ?? "";
+  const dms = dateCell.match(/\b\d{1,2}-\d{1,2}\b/g) ?? [];
+  const arrival = dms[0] ? dayMonthToIso(dms[0], rangeStartIso) : null;
+  const departure = dms[1] ? dayMonthToIso(dms[1], arrival ?? rangeStartIso, arrival ?? undefined) : null;
+  const phoneCell = raw.cells.find((c) => /^\+?[\d ()-]{6,}$/.test(c) && c.replace(/\D/g, "").length >= 6);
+
+  return {
+    bookingId,
+    bookingProductId,
+    bookingNumber: raw.cells.find((c) => /^\d{3,8}$/.test(c)) ?? bookingId,
+    unitName: unitMatch ? unitMatch[1].trim() : unitCell,
+    productName: unitMatch ? unitMatch[2].trim() : "",
+    guestName: unitIdx >= 0 ? (raw.cells[unitIdx + 1] ?? "") : "",
+    country: a["img-title"] ?? attr(/^country$/) ?? "",
+    phone: attr(/^mobile$/, /^phone$/, /^customermobile$/) ?? phoneCell ?? "",
+    arrival,
+    departure,
+    raw,
+  };
+}
+
+/** .NET DateTime ticks (100 ns since 0001-01-01) for midnight UTC of an ISO day. */
+export function isoDayToTicks(iso: string): string {
+  const ms = Date.parse(`${iso}T00:00:00Z`);
+  return ((BigInt(ms) + BigInt("62135596800000")) * BigInt(10000)).toString();
+}
+
+const isoToDmy = (iso: string) => `${iso.slice(8, 10)}-${iso.slice(5, 7)}-${iso.slice(0, 4)}`;
 
 export function createDanplannerProvider(config: DanplannerConfig): BookingProvider {
   // Mutable: refreshed in place when the session expires and we log back in.
@@ -560,8 +688,130 @@ export function createDanplannerProvider(config: DanplannerConfig): BookingProvi
     return res;
   }
 
+  /** Antiforgery token from the dashboard; some AJAX endpoints validate it. */
+  async function antiforgeryToken(): Promise<string> {
+    try {
+      const res = await fetch(`${config.baseUrl}/`, {
+        signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+        headers: { Cookie: cookies },
+        redirect: "manual",
+      });
+      if (res.status !== 200) return "";
+      return (await res.text()).match(/name="__RequestVerificationToken"[^>]*value="([^"]+)"/)?.[1] ?? "";
+    } catch {
+      return "";
+    }
+  }
+
+  /**
+   * POST a form to a Danplanner AJAX endpoint with the session cookie and an
+   * antiforgery token, logging in again once if the session has expired.
+   */
+  async function postForm(path: string, params: Record<string, string>, isRetry = false): Promise<{ status: number; text: string }> {
+    if (!cookies) {
+      if (!isRetry && (await reauthenticate())) return postForm(path, params, true);
+      throw new Error("Ikke forbundet til Danplanner. Log ind først.");
+    }
+    const token = await antiforgeryToken();
+    const body = new URLSearchParams({ ...params, ...(token ? { __RequestVerificationToken: token } : {}) });
+    const res = await fetch(`${config.baseUrl}${path}`, {
+      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+      method: "POST",
+      headers: {
+        "Content-Type": "application/x-www-form-urlencoded",
+        Cookie: cookies,
+        "X-Requested-With": "XMLHttpRequest",
+        Referer: `${config.baseUrl}/`,
+        Origin: config.baseUrl,
+        ...(token ? { RequestVerificationToken: token } : {}),
+      },
+      body: body.toString(),
+      redirect: "manual",
+    });
+    const text = await res.text();
+    if (isSessionExpired(res.status, res.headers.get("location") || "", text)) {
+      if (!isRetry && (await reauthenticate())) return postForm(path, params, true);
+      throw new Error("Session udløbet — automatisk login mislykkedes. Log ind igen under Indstillinger → Booking.");
+    }
+    return { status: res.status, text };
+  }
+
   return {
     name: "Danplanner",
+
+    async getArrivals(from: string, to: string) {
+      const res = await postForm("/Dashboard/GetArrivals", {
+        extendedMode: "True",
+        startDate: isoToDmy(from),
+        endDate: isoToDmy(to),
+        showAllBookingStatuses: "false",
+      });
+      if (res.status >= 400) {
+        logger.error("danplanner", "GetArrivals failed", { status: res.status, bodySnippet: res.text.slice(0, 500) });
+        throw new Error(`GetArrivals fejlede (status ${res.status})`);
+      }
+      const rows: ArrivalEntry[] = [];
+      for (const m of res.text.matchAll(/<tr\b([^>]*)>([\s\S]*?)<\/tr>/g)) {
+        if (!/<td\b/.test(m[2])) continue;
+        rows.push(arrivalFromRaw(rawRow(m[1], m[2]), m[0], from));
+      }
+      logger.info("danplanner", "GetArrivals parsed", {
+        from, to, rows: rows.length,
+        withBookingProductId: rows.filter((r) => r.bookingProductId).length,
+      });
+      return rows;
+    },
+
+    async checkInBooking(bookingId: string, bookingProductId: string) {
+      const res = await postForm("/Checkin/OverviewPost", {
+        overviewCheckInType: "1",
+        arrivalHour: "",
+        bookingId,
+        bookingProductId,
+      });
+      let parsed: { step?: number; errorMessage?: string } | null = null;
+      try { parsed = JSON.parse(res.text); } catch { /* not JSON */ }
+      if (res.status >= 400 || !parsed) {
+        logger.error("danplanner", "Check-in failed", { bookingId, status: res.status, bodySnippet: res.text.slice(0, 300) });
+        return { ok: false, error: `Danplanner svarede ${res.status}` };
+      }
+      if (parsed.errorMessage) {
+        logger.warn("danplanner", "Check-in refused", { bookingId, error: parsed.errorMessage });
+        return { ok: false, error: parsed.errorMessage };
+      }
+      logger.info("danplanner", "Booking checked in", { bookingId, step: parsed.step });
+      return { ok: true };
+    },
+
+    async getMapPoints(opts) {
+      const qs = new URLSearchParams({
+        companyId: opts.companyId,
+        lc: "da",
+        arrivalDate: isoDayToTicks(opts.arrival),
+        departureDate: isoDayToTicks(opts.departure),
+        includeUnavailableResources: opts.onlyAvailable ? "false" : "true",
+        validateAvailableProduct: opts.productId ? "true" : "false",
+        includeUnavailableResourcesData: "false",
+        ...(opts.productId ? { productId: opts.productId } : {}),
+      });
+      const res = await authedFetch(`/Map/GetMapPoints?${qs.toString()}`);
+      const text = await res.text();
+      let list: unknown;
+      try { list = JSON.parse(text); } catch {
+        throw new Error("Uventet svar fra Danplanner (pladskort)");
+      }
+      if (!Array.isArray(list)) return [];
+      return list
+        .filter((p): p is Record<string, unknown> => !!p && typeof p === "object")
+        .map((p): MapPoint => ({
+          id: String(p.id ?? ""),
+          name: String(p.name ?? ""),
+          lon: Number(p.lon),
+          lat: Number(p.lat),
+          raw: p,
+        }))
+        .filter((p) => p.id && Number.isFinite(p.lon) && Number.isFinite(p.lat));
+    },
 
     async testConnection() {
       try {
