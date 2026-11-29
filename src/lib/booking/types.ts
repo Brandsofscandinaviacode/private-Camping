@@ -53,6 +53,8 @@ export interface ArrivalEntry {
   phone: string;
   arrival: string | null;   // YYYY-MM-DD
   departure: string | null; // YYYY-MM-DD
+  /** The row itself says the guest is checked in (when the list shows all of the day's arrivals). */
+  checkedIn: boolean;
   raw: RawBookingRow;
 }
 

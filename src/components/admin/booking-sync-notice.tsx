@@ -1,4 +1,4 @@
-import { CloudOff, GitCompareArrows } from "lucide-react";
+import { CloudOff, GitCompareArrows, LogIn, UserX } from "lucide-react";
 import { prisma } from "@/lib/prisma";
 import { isReservationExpired } from "@/lib/booking-status";
 import { bookingSystemLabel } from "@/lib/booking/sync";
@@ -13,7 +13,7 @@ import {
   type SyncValue,
 } from "@/lib/booking/sync-merge";
 import { fmtDateTime } from "@/lib/format";
-import { SyncConflictButtons } from "./booking-sync-actions";
+import { DanplannerCheckInButton, SyncConflictButtons } from "./booking-sync-actions";
 
 interface SyncedStay {
   id: number;
@@ -28,6 +28,21 @@ interface SyncedStay {
   syncConflicts: string | null;
   missingFromFeedAt: Date | null;
   cancelledAt: Date | null;
+  /** What the booking system said on the last sync: ARRIVING · ON_SITE · GONE. */
+  externalStatus?: string | null;
+  externalStatusAt?: Date | null;
+}
+
+/**
+ * Checked in here, but the booking system disagrees: NOT_IN_THERE — still on
+ * its arrivals list; GONE — on neither of its lists any more (checked out,
+ * cancelled or moved there).
+ */
+function externalMismatch(s: Pick<SyncedStay, "status" | "cancelledAt" | "externalStatus">): "NOT_IN_THERE" | "GONE" | null {
+  if (s.status !== "ACTIVE" || s.cancelledAt) return null;
+  if (s.externalStatus === "ARRIVING") return "NOT_IN_THERE";
+  if (s.externalStatus === "GONE") return "GONE";
+  return null;
 }
 
 /** Differences the desk still has to decide on, in display order. */
@@ -49,7 +64,8 @@ function isMissingFromFeed(s: Pick<SyncedStay, "status" | "missingFromFeedAt" | 
 export async function BookingSyncNotice({ session }: { session: SyncedStay }) {
   const conflicts = openConflicts(session);
   const missing = isMissingFromFeed(session);
-  if (!missing && conflicts.length === 0) return null;
+  const mismatch = externalMismatch(session);
+  if (!missing && !mismatch && conflicts.length === 0) return null;
 
   const system = bookingSystemLabel(session.externalBookingId);
   const current = currentSyncValues(session);
@@ -60,6 +76,33 @@ export async function BookingSyncNotice({ session }: { session: SyncedStay }) {
 
   return (
     <div className="space-y-3">
+      {mismatch === "NOT_IN_THERE" && (
+        <div className="rounded-xl border border-amber-200/60 bg-amber-50/60 dark:bg-amber-500/10 dark:border-amber-500/30 shadow-sm p-4 flex flex-wrap items-start gap-3">
+          <LogIn className="h-4 w-4 text-amber-600 shrink-0 mt-0.5" />
+          <div className="text-sm flex-1 min-w-[14rem]">
+            <p className="font-medium text-amber-800 dark:text-amber-300">Tjekket ind her, men ikke i {system}</p>
+            <p className="text-xs text-amber-700 dark:text-amber-400 mt-0.5">
+              Ved hentningen {fmtDateTime(session.externalStatusAt)} stod gæsten stadig på {system}s ankomstliste.
+            </p>
+          </div>
+          {session.externalBookingId?.startsWith("danplanner:") && <DanplannerCheckInButton sessionId={session.id} />}
+        </div>
+      )}
+
+      {mismatch === "GONE" && (
+        <div className="rounded-xl border border-red-200/60 bg-red-50/60 dark:bg-red-500/10 dark:border-red-500/30 shadow-sm p-4 flex gap-3">
+          <UserX className="h-4 w-4 text-red-600 shrink-0 mt-0.5" />
+          <div className="text-sm">
+            <p className="font-medium text-red-800 dark:text-red-300">Tjekket ind her, men {system} har ikke gæsten længere</p>
+            <p className="text-xs text-red-700 dark:text-red-400 mt-0.5">
+              Siden {fmtDateTime(session.externalStatusAt)} står bookingen hverken på {system}s gæsteliste eller ankomstliste — den er
+              tjekket ud, aflyst eller flyttet dér. Tjek {system}: er gæsten flyttet til en anden plads, så tjek ud her (eller fortryd
+              check-in, hvis det lige er sket) og tjek ind på den nye booking; er gæsten rejst, så tjek ud.
+            </p>
+          </div>
+        </div>
+      )}
+
       {missing && (
         <div className="rounded-xl border border-amber-200/60 bg-amber-50/60 dark:bg-amber-500/10 dark:border-amber-500/30 shadow-sm p-4 flex gap-3">
           <CloudOff className="h-4 w-4 text-amber-600 shrink-0 mt-0.5" />
@@ -104,11 +147,22 @@ export async function BookingSyncNotice({ session }: { session: SyncedStay }) {
 /** Bookings list: small badges next to the guest's name. */
 export function BookingSyncBadges({ session }: { session: SyncedStay }) {
   const missing = isMissingFromFeed(session);
+  const mismatch = externalMismatch(session);
   const conflicts = openConflicts(session).length;
-  if (!missing && conflicts === 0) return null;
+  if (!missing && !mismatch && conflicts === 0) return null;
   const system = bookingSystemLabel(session.externalBookingId);
   return (
     <>
+      {mismatch === "NOT_IN_THERE" && (
+        <span className="text-xs px-2 py-0.5 rounded bg-amber-500/10 text-amber-700 dark:text-amber-400 shrink-0">
+          Ikke tjekket ind i {system}
+        </span>
+      )}
+      {mismatch === "GONE" && (
+        <span className="text-xs px-2 py-0.5 rounded bg-red-500/10 text-red-700 dark:text-red-400 shrink-0">
+          Ikke længere i {system}
+        </span>
+      )}
       {missing && (
         <span className="text-xs px-2 py-0.5 rounded bg-amber-500/10 text-amber-700 dark:text-amber-400 shrink-0">
           Ikke længere i {system}

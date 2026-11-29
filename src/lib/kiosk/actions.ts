@@ -18,15 +18,9 @@ import { countryByCode, phoneMatches } from "../phone";
 import { fmtDateTime, siteDayKey, siteDayStart } from "../format";
 import { arrivedNotCheckedInWhere, isReservationExpired, openReservationWhere } from "../booking-status";
 import { unitDisplayName } from "../utils";
+import { claimBookingSyncSlot, syncBookingsWithProvider } from "../booking/sync";
+import { checkInStayOnDanplanner } from "../booking/danplanner-checkin";
 import { configuredBookingProvider } from "../booking/provider-factory";
-import {
-  ARRIVALS_SNAPSHOT_KEY,
-  GUESTS_SNAPSHOT_KEY,
-  claimBookingSyncSlot,
-  readFeedSnapshot,
-  syncBookingsWithProvider,
-} from "../booking/sync";
-import type { ArrivalEntry, BookingEntry } from "../booking/types";
 import { currentKioskKey } from "./auth";
 
 export type KioskErrorCode = "NOT_PAIRED" | "RATE" | "INVALID" | "NOT_FOUND" | "CHECKIN_FAILED";
@@ -109,11 +103,20 @@ export async function kioskLookup(countryCode: string, phone: string): Promise<K
   const tomorrowEnd = siteDayStart(now, 2);
   const candidates = await prisma.session.findMany({
     where: {
-      OR: [
-        arrivedNotCheckedInWhere(now),
-        { status: "ACTIVE" },
-        // Early birds: a booking for tomorrow shows up, but can't be checked in yet.
-        { AND: [openReservationWhere(now), { checkInTime: { lt: tomorrowEnd } }] },
+      AND: [
+        {
+          OR: [
+            arrivedNotCheckedInWhere(now),
+            // Checked in here — unless its planned departure has passed.
+            { status: "ACTIVE", OR: [{ expectedCheckOut: null }, { expectedCheckOut: { gte: siteDayStart(now) } }] },
+            // Early birds: a booking for tomorrow shows up, but can't be checked in yet.
+            { AND: [openReservationWhere(now), { checkInTime: { lt: tomorrowEnd } }] },
+          ],
+        },
+        // Danplanner no longer lists it (checked out, cancelled or moved there):
+        // CampSense's own "checked in" isn't trusted for those.
+        { OR: [{ externalStatus: null }, { externalStatus: { not: "GONE" } }] },
+        { missingFromFeedAt: null },
       ],
     },
     include: stayInclude,
@@ -140,35 +143,6 @@ export async function kioskLookup(countryCode: string, phone: string): Promise<K
   return matches.length ? { ok: true, matches } : { ok: false, code: "NOT_FOUND" };
 }
 
-/** Danplanner's booking-product id for a booking, from the last fetched lists. */
-async function bookingProductIdFor(bookingId: string): Promise<string | null> {
-  const arrivals = await readFeedSnapshot<ArrivalEntry>(ARRIVALS_SNAPSHOT_KEY);
-  const fromArrivals = arrivals?.rows.find((r) => r.bookingId === bookingId && r.bookingProductId)?.bookingProductId;
-  if (fromArrivals) return fromArrivals;
-  const guests = await readFeedSnapshot<BookingEntry>(GUESTS_SNAPSHOT_KEY);
-  const row = guests?.rows.find((r) => r.externalBookingId === bookingId);
-  const attrs = row?.raw?.attributes ?? {};
-  const key = Object.keys(attrs).find((k) => /^booking-?product-?id$/i.test(k));
-  return key ? attrs[key] : null;
-}
-
-async function checkInOnDanplanner(externalBookingId: string | null): Promise<string> {
-  const settings = await readGlobalSettings();
-  if (settings.kiosk_danplanner_checkin === "false") return "ikke forsøgt (slået fra)";
-  const bookingId = externalBookingId?.startsWith("danplanner:") ? externalBookingId.slice("danplanner:".length) : null;
-  if (!bookingId) return "ikke relevant (ikke en Danplanner-booking)";
-  const productId = await bookingProductIdFor(bookingId);
-  if (!productId) return "IKKE tjekket ind — booking-produkt-id mangler i ankomstlisten; tjek ind manuelt i Danplanner";
-  const provider = await configuredBookingProvider(settings);
-  if (!provider?.checkInBooking) return "IKKE tjekket ind — Danplanner er ikke sat op";
-  try {
-    const res = await provider.checkInBooking(bookingId, productId);
-    return res.ok ? "tjekket ind" : `IKKE tjekket ind — ${res.error ?? "ukendt fejl"}; tjek ind manuelt i Danplanner`;
-  } catch (e) {
-    return `IKKE tjekket ind — ${e instanceof Error ? e.message : "fejl"}; tjek ind manuelt i Danplanner`;
-  }
-}
-
 export async function kioskCheckIn(sessionId: number, countryCode: string, phone: string): Promise<KioskCheckInResult> {
   const blocked = await guard("checkin");
   if (blocked) return { ok: false, code: blocked };
@@ -182,8 +156,15 @@ export async function kioskCheckIn(sessionId: number, countryCode: string, phone
 
   const settings = await readGlobalSettings();
   const now = new Date();
+  const danplannerOn = settings.kiosk_danplanner_checkin !== "false";
   let alreadyCheckedIn = session.status === "ACTIVE";
-  if (!alreadyCheckedIn) {
+  if (alreadyCheckedIn) {
+    // Checked in here, but Danplanner still has the guest on its arrivals list:
+    // finish the Danplanner side now instead of showing "already checked in".
+    if (danplannerOn && session.externalStatus === "ARRIVING") {
+      await checkInStayOnDanplanner(session.id, "Selvbetjening (tablet)");
+    }
+  } else {
     const ready = session.status === "PENDING" && !session.cancelledAt && !isReservationExpired(session, now)
       && siteDayKey(session.checkInTime)! <= siteDayKey(now)!;
     if (!ready) return { ok: false, code: "CHECKIN_FAILED" };
@@ -198,14 +179,16 @@ export async function kioskCheckIn(sessionId: number, countryCode: string, phone
       }
       alreadyCheckedIn = true;
     } else {
-      const danplanner = await checkInOnDanplanner(session.externalBookingId);
-      const line = `Selvbetjening (tablet) ${fmtDateTime(now)}: tjekket ind. Danplanner: ${danplanner}.`;
+      const line = `Selvbetjening (tablet) ${fmtDateTime(now)}: tjekket ind i CampSense.`;
       const current = await prisma.session.findUnique({ where: { id: session.id }, select: { notes: true } });
       await prisma.session.update({
         where: { id: session.id },
         data: { notes: current?.notes ? `${current.notes}\n${line}` : line },
       });
-      logger.info("kiosk", `Ophold ${session.id} tjekket ind på tablet`, { danplanner });
+      const danplanner = danplannerOn && session.externalBookingId
+        ? await checkInStayOnDanplanner(session.id, "Selvbetjening (tablet)")
+        : null;
+      logger.info("kiosk", `Ophold ${session.id} tjekket ind på tablet`, { danplanner: danplanner?.message ?? "ikke forsøgt" });
     }
   }
 

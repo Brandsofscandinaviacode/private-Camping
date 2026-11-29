@@ -272,6 +272,11 @@ model Session {
   lastSyncedValues  String?
   // A successful sync no longer lists this reservation.
   missingFromFeedAt DateTime?
+  // What the booking system says about the stay at the last sync:
+  // ARRIVING (on its arrivals list — not checked in there), ON_SITE, or GONE
+  // (no longer listed: checked out, cancelled or moved there).
+  externalStatus    String?
+  externalStatusAt  DateTime?
   // Reservation closed without a stay (status stays PENDING): CANCELLED | NO_SHOW.
   cancelledAt       DateTime?
   cancelReason      String?

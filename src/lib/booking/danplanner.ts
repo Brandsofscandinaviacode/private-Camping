@@ -582,7 +582,7 @@ export function arrivalFromRaw(raw: RawBookingRow, rowHtml: string, rangeStartIs
   }
   if (!bookingId) bookingId = /bookingId["']?\s*[:=]\s*["']?(\d+)/i.exec(rowHtml)?.[1] ?? null;
 
-  let bookingProductId = attr(/^bookingproductid$/, /^booking-product-id$/, /^bookingproduct-?id$/);
+  let bookingProductId = bookingProductIdFromRaw(raw);
   if (!bookingProductId) bookingProductId = /bookingProductId["']?\s*[:=]\s*["']?(\d+)/i.exec(rowHtml)?.[1] ?? null;
   if (!bookingProductId) {
     // e.g. onclick="checkIn(411128, 449266)": the second number is the booking product.
@@ -614,8 +614,32 @@ export function arrivalFromRaw(raw: RawBookingRow, rowHtml: string, rangeStartIs
     phone: attr(/^mobile$/, /^phone$/, /^customermobile$/) ?? phoneCell ?? "",
     arrival,
     departure,
+    checkedIn: raw.cells.some(isCheckedInText),
     raw,
   };
+}
+
+/** "Tjekket ind" / "Ankommet" in a status cell — but not "Ikke tjekket ind". */
+export function isCheckedInText(cell: string): boolean {
+  const t = cell.trim().toLowerCase();
+  if (t.length > 40 || /\b(ikke|not|nicht)\b/.test(t)) return false;
+  return /^(tjekket ind|checket ind|ankommet|checked in|arrived|eingecheckt|angekommen)$/.test(t);
+}
+
+/**
+ * Danplanner's booking-product id for a row — needed to check the booking in.
+ * Rows carry it in the booking link (/Booking/Edit/411128?BookingProductId=449266)
+ * or, on some lists, as an attribute.
+ */
+export function bookingProductIdFromRaw(raw: RawBookingRow | undefined): string | null {
+  if (!raw) return null;
+  const key = Object.keys(raw.attributes).find((k) => /^booking-?product-?id$/i.test(k));
+  if (key && /^\d+$/.test(raw.attributes[key])) return raw.attributes[key];
+  for (const link of raw.links) {
+    const m = /[?&]BookingProductId=(\d+)/i.exec(link);
+    if (m) return m[1];
+  }
+  return null;
 }
 
 /** .NET DateTime ticks (100 ns since 0001-01-01) for midnight UTC of an ISO day. */

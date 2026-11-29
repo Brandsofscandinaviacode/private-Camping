@@ -339,6 +339,67 @@ export async function refreshArrivalsSnapshot(provider: BookingProvider): Promis
   }
 }
 
+function arrivalToBooking(a: ArrivalEntry): BookingEntry {
+  const attrs = a.raw.attributes;
+  return {
+    externalBookingId: a.bookingId!,
+    externalCustomerId: attrs.customerid ?? "",
+    bookingNumber: a.bookingNumber ?? a.bookingId!,
+    unitName: a.unitName,
+    customerName: a.guestName,
+    guestNames: "",
+    email: attrs.customermail ?? "",
+    phone: a.phone,
+    language: attrs.language || "da",
+    country: a.country,
+    checkIn: a.arrival!,
+    checkOut: a.departure!,
+    raw: a.raw,
+  };
+}
+
+/**
+ * Record what Danplanner says about each linked stay whose arrival has come:
+ * ARRIVING — on the arrivals list, so not checked in there (even if CampSense
+ * already checked the guest in); ON_SITE — on the guest list; GONE — on
+ * neither (checked out, cancelled or moved there). The desk and the tablet
+ * use it so CampSense doesn't trust its own "checked in" blindly.
+ */
+async function updateExternalStatuses(
+  providerName: string,
+  guests: BookingEntry[],
+  arrivals: ArrivalEntry[],
+  today: string,
+): Promise<void> {
+  const prefix = `${providerName}:`;
+  const due = arrivals.filter((a) => a.bookingId && a.arrival && a.arrival <= today);
+  const arriving = new Set(due.filter((a) => !a.checkedIn).map((a) => a.bookingId!));
+  const onSite = new Set([...guests.map((b) => b.externalBookingId), ...due.filter((a) => a.checkedIn).map((a) => a.bookingId!)]);
+  const stays = await prisma.session.findMany({
+    where: {
+      externalBookingId: { startsWith: prefix },
+      status: { in: ["PENDING", "ACTIVE"] },
+      cancelledAt: null,
+      checkInTime: { lt: siteDayStart(new Date(), 1) },
+    },
+    select: { id: true, externalBookingId: true, externalStatus: true },
+  });
+  const byStatus = new Map<string, number[]>();
+  for (const s of stays) {
+    const id = s.externalBookingId!.slice(prefix.length);
+    const status = arriving.has(id) ? "ARRIVING" : onSite.has(id) ? "ON_SITE" : "GONE";
+    if (status === s.externalStatus) continue;
+    byStatus.set(status, [...(byStatus.get(status) ?? []), s.id]);
+  }
+  const now = new Date();
+  for (const [status, ids] of byStatus) {
+    await prisma.session.updateMany({ where: { id: { in: ids } }, data: { externalStatus: status, externalStatusAt: now } });
+  }
+  if (byStatus.size) {
+    logger.info("danplanner", "Status fra Danplanner opdateret", Object.fromEntries([...byStatus].map(([k, v]) => [k, v.length])));
+  }
+}
+
 async function writeSettings(entries: Array<{ key: string; value: string }>): Promise<void> {
   for (const s of entries) {
     await prisma.globalSetting.upsert({ where: { key: s.key }, update: { value: s.value }, create: s });
@@ -367,9 +428,22 @@ export async function syncBookingsWithProvider(
   let result: BookingSyncResult;
   try {
     const bookings = await provider.getBookings(productType);
-    result = await applyBookings(bookings, providerName, productType === "all");
+    const arrivals = await refreshArrivalsSnapshot(provider);
+    // Today's arrivals the guest list doesn't carry (e.g. a booking made or
+    // moved this morning) are imported too, so the desk and the tablet see them.
+    const today = siteDayKey(new Date())!;
+    const listed = new Set(bookings.map((b) => b.externalBookingId));
+    const extra = (arrivals?.rows ?? [])
+      .filter((a) => a.bookingId && a.arrival && a.departure && a.arrival <= today && a.departure >= today && !listed.has(a.bookingId))
+      .map(arrivalToBooking);
+    const all = [...bookings, ...extra];
+    result = await applyBookings(all, providerName, productType === "all");
     await saveFeedSnapshot(GUESTS_SNAPSHOT_KEY, bookings);
-    await refreshArrivalsSnapshot(provider);
+    // Only from a complete, successful fetch of both lists — a partial one
+    // would mark every stay as gone.
+    if (productType === "all" && bookings.length > 0 && arrivals && !arrivals.error) {
+      await updateExternalStatuses(providerName, all, arrivals.rows, today);
+    }
   } catch (e) {
     result = { ...empty, error: e instanceof Error ? e.message : String(e) };
   }

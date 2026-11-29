@@ -134,6 +134,10 @@ export function sessionSummary(s: Session, unit?: { id: number; name: string; ty
     bookingRef: s.bookingRef,
     status: s.status,
     state: bookingState(s),
+    // What the booking system said on the last sync (ARRIVING / ON_SITE / GONE).
+    bookingSystem: s.externalBookingId
+      ? { status: s.externalStatus, at: s.externalStatusAt, missingFromFeedAt: s.missingFromFeedAt }
+      : null,
     paymentStatus: s.paymentStatus,
     billingMode: s.billingMode,
     checkInTime: s.checkInTime,

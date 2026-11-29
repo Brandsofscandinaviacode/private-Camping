@@ -6,6 +6,29 @@ import { toast } from "sonner";
 import { RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { resolveBookingSyncConflict, syncBookingsNow } from "@/lib/actions";
+import { checkInOnDanplannerAction } from "@/lib/booking/danplanner-actions";
+
+/** "Tjek ind i Danplanner" — the stay is checked in here, Danplanner still waits for it. */
+export function DanplannerCheckInButton({ sessionId }: { sessionId: number }) {
+  const router = useRouter();
+  const [pending, startTransition] = useTransition();
+  return (
+    <Button
+      size="xs"
+      variant="outline"
+      disabled={pending}
+      onClick={() => startTransition(async () => {
+        const r = await checkInOnDanplannerAction(sessionId)
+          .catch(() => ({ ok: false, message: "Kunne ikke nå Danplanner — prøv igen" }));
+        if (r.ok) toast.success(r.message);
+        else toast.error(r.message);
+        router.refresh();
+      })}
+    >
+      {pending ? "Tjekker ind…" : "Tjek ind i Danplanner"}
+    </Button>
+  );
+}
 
 /** "Hent nu" on the booking-sync status line. */
 export function BookingSyncNowButton({ label = "Hent nu" }: { label?: string }) {
