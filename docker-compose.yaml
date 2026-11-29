@@ -9,6 +9,9 @@ services:
       # App log on the persistent volume, so it survives redeploys (and the
       # history is readable via Claude / MCP get_recent_logs).
       LOG_DIR: "/app/data/logs"
+      # Uploaded files (site map) on the persistent volume — files written
+      # anywhere else in the container are lost on the next deploy.
+      DATA_DIR: "/app/data"
       # Danish local time for "today", invoice months, nightly jobs and logs.
       TZ: "Europe/Copenhagen"
     volumes:

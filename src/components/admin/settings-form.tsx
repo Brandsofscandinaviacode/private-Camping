@@ -1898,6 +1898,9 @@ export function GuestPortalSettings({ settings }: SettingsFormProps) {
   const [values, setValues] = useState(buildPracticalInfoState(settings));
   const { isPending, saved, handleSave } = useSave(values);
   const [uploading, setUploading] = useState(false);
+  // The URL of a map whose file is gone (e.g. lost in a deploy before uploads
+  // were kept on the data volume) — tracked per URL, so a new upload resets it.
+  const [missingMapUrl, setMissingMapUrl] = useState<string | null>(null);
   const [activeLang, setActiveLang] = useState<string>("da");
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -1974,7 +1977,19 @@ export function GuestPortalSettings({ settings }: SettingsFormProps) {
         <div className="p-5 space-y-3">
           {values.site_map_url ? (
             <div className="space-y-3">
-              <img src={values.site_map_url} alt="Pladskort" className="w-full max-h-64 object-contain rounded-lg border" />
+              {missingMapUrl === values.site_map_url ? (
+                <div className="flex items-start gap-2.5 text-sm p-3 rounded-lg bg-amber-50 text-amber-800 border border-amber-200">
+                  <TriangleAlert className="h-4 w-4 shrink-0 mt-0.5" />
+                  <p>Billedet findes ikke længere på serveren (det gik tabt ved en opdatering). Upload pladskortet igen — nu gemmes det, så det overlever fremtidige opdateringer.</p>
+                </div>
+              ) : (
+                <img
+                  src={values.site_map_url}
+                  alt="Pladskort"
+                  className="w-full max-h-64 object-contain rounded-lg border"
+                  onError={() => setMissingMapUrl(values.site_map_url)}
+                />
+              )}
               <div className="flex gap-2">
                 <Button variant="outline" size="sm" onClick={() => fileInputRef.current?.click()} disabled={uploading}>
                   <Upload className="h-4 w-4 mr-2" />
