@@ -6086,9 +6086,14 @@ export async function createPublicLaundryPayment(
     });
   }
 
+  // Secret link to the guest's own countdown page, where QuickPay returns them.
+  const { randomUUID } = await import("crypto");
+  const accessToken = randomUUID().replace(/-/g, "");
+
   const laundrySess = await prisma.laundrySess.create({
     data: {
       machineId,
+      accessToken,
       guestPortalToken: `qr:${returnToken}`,
       endsAt,
       pricePaid: price,
@@ -6109,7 +6114,7 @@ export async function createPublicLaundryPayment(
       orderId,
       amount: price,
       currency: settings.currency || "DKK",
-      continueUrl: `${baseUrl}${returnPath}?paid=1`,
+      continueUrl: `${baseUrl}/laundry/active/${accessToken}`,
       cancelUrl: `${baseUrl}${returnPath}?cancelled=1`,
       callbackUrl: `${baseUrl}/api/quickpay/callback`,
     });
@@ -7356,6 +7361,33 @@ async function completeMeteredSession(sess: {
   }
 
   logger.info("laundry", `Metered session ${sess.id} completed: ${finalMinutes.toFixed(1)} min, ${finalCost.toFixed(2)} DKK`);
+}
+
+/**
+ * A QR guest's own fixed-price wash, for the countdown page after payment.
+ * Public: the access token is the guest's proof. Metered uses have their own
+ * page (getMeteredLaundryStatus).
+ */
+export async function getLaundryRunStatus(accessToken: string) {
+  if (typeof accessToken !== "string" || !accessToken) return null;
+  const sess = await prisma.laundrySess.findUnique({
+    where: { accessToken },
+    include: { machine: { select: { name: true, kind: true, location: true } } },
+  });
+  if (!sess || sess.billingMode === "METERED") return null;
+
+  return {
+    id: sess.id,
+    machineName: sess.machine.name,
+    machineKind: sess.machine.kind,
+    machineLocation: sess.machine.location,
+    programName: sess.programName,
+    state: sess.status as "PENDING" | "ACTIVE" | "COMPLETED" | "CANCELLED",
+    durationMinutes: sess.durationMinutes,
+    pricePaid: sess.pricePaid,
+    endsAt: sess.endsAt.toISOString(),
+    secondsLeft: sess.status === "ACTIVE" ? Math.max(0, Math.ceil((sess.endsAt.getTime() - Date.now()) / 1000)) : 0,
+  };
 }
 
 // Get metered session status for guest live view
