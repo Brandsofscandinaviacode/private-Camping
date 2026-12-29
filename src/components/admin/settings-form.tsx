@@ -2,6 +2,7 @@
 
 import { useState, useTransition, useRef, useEffect, useSyncExternalStore } from "react";
 import { Save, Wifi, WifiOff, Loader2, Upload, Trash2, Send, Cloud, ChevronDown, ChevronRight, Copy, Check, ExternalLink, Shield, Radio, RefreshCw, Search, Zap, Clock, TriangleAlert } from "lucide-react";
+import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -1916,14 +1917,20 @@ export function GuestPortalSettings({ settings }: SettingsFormProps) {
       const formData = new FormData();
       formData.append("file", file);
       const res = await fetch("/api/upload/site-map", { method: "POST", body: formData });
-      const data = await res.json();
-      if (data.url) {
+      const data = await res.json().catch(() => null);
+      if (res.ok && data?.url) {
+        // The route has already saved the new map as the one in use.
         h("site_map_url", data.url);
+        toast.success("Pladskortet er uploadet og gemt");
+      } else {
+        toast.error(data?.error ?? "Upload fejlede — prøv igen");
       }
     } catch {
-      alert("Upload fejlede");
+      toast.error("Upload fejlede — tjek forbindelsen og prøv igen");
     } finally {
       setUploading(false);
+      // So choosing the same file again triggers a new upload.
+      e.target.value = "";
     }
   }
 

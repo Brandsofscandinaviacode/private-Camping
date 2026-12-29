@@ -2,27 +2,30 @@ import { NextResponse } from "next/server";
 import { writeFile, mkdir } from "fs/promises";
 import { join } from "path";
 import { logger } from "@/lib/logger";
-import { requireAuth } from "@/lib/auth";
+import { isAuthenticated } from "@/lib/auth";
+import { prisma } from "@/lib/prisma";
 import { uploadDir } from "@/lib/uploads";
 
 
 export async function POST(request: Request) {
   try {
-    await requireAuth();
+    if (!(await isAuthenticated())) {
+      return NextResponse.json({ error: "Du er logget ud — log ind og prøv igen" }, { status: 401 });
+    }
 
     const formData = await request.formData();
     const file = formData.get("file") as File | null;
 
     if (!file) {
-      return NextResponse.json({ error: "No file uploaded" }, { status: 400 });
+      return NextResponse.json({ error: "Der blev ikke valgt en fil" }, { status: 400 });
     }
 
     if (!file.type.startsWith("image/")) {
-      return NextResponse.json({ error: "Only images allowed" }, { status: 400 });
+      return NextResponse.json({ error: "Filen er ikke et billede — brug PNG, JPG, GIF eller WebP" }, { status: 400 });
     }
 
     if (file.size > 10 * 1024 * 1024) {
-      return NextResponse.json({ error: "File too large (max 10MB)" }, { status: 400 });
+      return NextResponse.json({ error: "Billedet er for stort — højst 10 MB" }, { status: 400 });
     }
 
     const bytes = await file.arrayBuffer();
@@ -44,9 +47,17 @@ export async function POST(request: Request) {
 
     // Versioned URL: the file name stays the same, so a replaced map would
     // otherwise be served from the browser cache for up to an hour.
-    return NextResponse.json({ url: `/uploads/${filename}?v=${Date.now()}` });
+    const url = `/uploads/${filename}?v=${Date.now()}`;
+    // In use right away — an upload that also needed "Gem" was easy to lose.
+    await prisma.globalSetting.upsert({
+      where: { key: "site_map_url" },
+      update: { value: url },
+      create: { key: "site_map_url", value: url },
+    });
+    logger.info("upload", "Pladskort uploadet", { filename, bytes: file.size });
+    return NextResponse.json({ url });
   } catch (error) {
     logger.error("upload", "Site map upload error", error);
-    return NextResponse.json({ error: `Upload failed: ${error instanceof Error ? error.message : "Unknown error"}` }, { status: 500 });
+    return NextResponse.json({ error: "Billedet kunne ikke gemmes på serveren — prøv igen" }, { status: 500 });
   }
 }

@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useRef, useCallback, useEffect } from "react";
-import { Home, Building2, Caravan, MapPin, Tent, BedDouble, Anchor, GripVertical, X, Save, Loader2 } from "lucide-react";
+import { Home, Building2, Caravan, MapPin, Tent, BedDouble, Anchor, GripVertical, X, Save, Loader2, TriangleAlert } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { updateUnitMapPosition } from "@/lib/actions";
 import { UNIT_STATE, type UnitStateKey } from "@/lib/unit-state";
@@ -106,6 +106,15 @@ function getMarkerTooltip(unit: MapUnit): string {
 export function SiteMapEditor({ units, siteMapUrl }: SiteMapEditorProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [editMode, setEditMode] = useState(false);
+  // The URL whose image couldn't be loaded. Without the image the map has no
+  // height: markers collapse onto one line, and dragging them would save
+  // wrong positions — so the map and "Placer enheder" are held back.
+  const [failedUrl, setFailedUrl] = useState<string | null>(null);
+  const mapMissing = failedUrl !== null && failedUrl === siteMapUrl;
+  // The image may already have failed before React attached onError.
+  const checkImage = useCallback((img: HTMLImageElement | null) => {
+    if (img && img.complete && img.naturalWidth === 0) setFailedUrl(img.getAttribute("src"));
+  }, []);
   const [dragging, setDragging] = useState<number | null>(null);
   const [positions, setPositions] = useState<Record<number, { x: number; y: number }>>(() => {
     const pos: Record<number, { x: number; y: number }> = {};
@@ -225,6 +234,7 @@ export function SiteMapEditor({ units, siteMapUrl }: SiteMapEditorProps) {
         <Button
           variant={editMode ? "default" : "outline"}
           size="sm"
+          disabled={mapMissing}
           onClick={() => { setEditMode(!editMode); setSelectedUnit(null); }}
         >
           <GripVertical className="h-4 w-4 mr-2" />
@@ -268,8 +278,24 @@ export function SiteMapEditor({ units, siteMapUrl }: SiteMapEditorProps) {
         </div>
       </div>
 
+      {mapMissing && (
+        <div role="alert" className="flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4 text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-300">
+          <TriangleAlert className="h-5 w-5 shrink-0 mt-0.5" />
+          <div className="text-sm">
+            <p className="font-medium">Kortbilledet mangler</p>
+            <p className="mt-0.5">
+              Billedet kan ikke hentes fra serveren. Upload det igen under{" "}
+              <Link href="/admin/settings" className="font-medium underline">
+                Indstillinger → Gæsteportal
+              </Link>
+              . Enhedernes placeringer er gemt og passer igen, når du bruger samme billede.
+            </p>
+          </div>
+        </div>
+      )}
+
       {/* Map container */}
-      <div className="flex gap-4">
+      {!mapMissing && <div className="flex gap-4">
         <div
           ref={containerRef}
           className={`relative flex-1 rounded-xl border border-border shadow-sm ${editMode ? "cursor-crosshair" : ""}`}
@@ -279,7 +305,9 @@ export function SiteMapEditor({ units, siteMapUrl }: SiteMapEditorProps) {
         >
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
+            ref={checkImage}
             src={siteMapUrl}
+            onError={() => setFailedUrl(siteMapUrl)}
             alt="Pladskort"
             className="w-full h-auto block select-none pointer-events-none rounded-xl"
             draggable={false}
@@ -380,10 +408,10 @@ export function SiteMapEditor({ units, siteMapUrl }: SiteMapEditorProps) {
             </div>
           </div>
         )}
-      </div>
+      </div>}
 
       {/* Non-edit mode: unit list below map */}
-      {!editMode && (
+      {(!editMode || mapMissing) && (
         <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-2">
           {units.filter((u) => positions[u.id]).map((unit) => {
             const color = UNIT_STATE[unit.state].dot;
