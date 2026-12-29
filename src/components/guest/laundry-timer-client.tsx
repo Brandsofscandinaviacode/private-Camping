@@ -11,9 +11,10 @@ import { LanguagePicker } from "./language-picker";
 type RunStatus = NonNullable<Awaited<ReturnType<typeof getLaundryRunStatus>>>;
 
 // Guests on the campsite WiFi share one IP and its rate limit, so poll fast
-// only while waiting for the payment; the countdown itself runs locally.
-const POLL_WAITING_MS = 3_000;
-const POLL_RUNNING_MS = 15_000;
+// only while the payment is about to land; the countdown itself runs locally.
+const POLL_FAST_MS = 3_000;
+const POLL_SLOW_MS = 15_000;
+const FAST_WINDOW_MS = 2 * 60_000;
 
 const labels = {
   da: {
@@ -72,11 +73,21 @@ export function LaundryTimerClient({ accessToken, initial }: { accessToken: stri
   const running = status.state === "ACTIVE";
   useEffect(() => {
     if (final) return;
-    const poll = setInterval(refresh, running ? POLL_RUNNING_MS : POLL_WAITING_MS);
+    // A cancelled or never-paid page left open must not poll fast forever.
+    const fastUntil = running ? 0 : Date.now() + FAST_WINDOW_MS;
+    let stopped = false;
+    let poll: ReturnType<typeof setTimeout>;
+    const schedule = () => {
+      poll = setTimeout(async () => {
+        await refresh();
+        if (!stopped) schedule();
+      }, Date.now() < fastUntil ? POLL_FAST_MS : POLL_SLOW_MS);
+    };
+    schedule();
     // Phones freeze timers in the background: correct the time on return.
     const onVisible = () => { if (document.visibilityState === "visible") refresh(); };
     document.addEventListener("visibilitychange", onVisible);
-    return () => { clearInterval(poll); document.removeEventListener("visibilitychange", onVisible); };
+    return () => { stopped = true; clearTimeout(poll); document.removeEventListener("visibilitychange", onVisible); };
   }, [refresh, final, running]);
 
   useEffect(() => {

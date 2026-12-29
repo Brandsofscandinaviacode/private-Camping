@@ -7109,16 +7109,29 @@ export async function completeExpiredLaundry(laundrySessionId: number) {
   if (sess.billingMode === "METERED") return; // metered sessions handled by tickMeteredLaundry
   if (new Date(sess.endsAt) > new Date()) return; // not expired yet
 
-  const res = await prisma.laundrySess.updateMany({
-    where: { id: laundrySessionId, status: "ACTIVE" },
-    data: { status: "COMPLETED" },
-  });
-  if (res.count === 0) return;
-
+  // Relay first: if it doesn't answer, leave the wash ACTIVE so the sweep in
+  // checkLaundryMachines retries — HA relays have no on-device safety timer.
   try {
     await hardware.setSwitch(hardware.switchRowEp(sess.machine), false);
   } catch (e) {
-    logger.error("laundry", "completeExpiredLaundry relay off", e);
+    logger.error("laundry", "completeExpiredLaundry relay off — sweep prøver igen", e);
+    return;
+  }
+
+  // Conditional like the shower sweep: if the desk extended the wash while we
+  // were switching off, it stays ACTIVE and gets its power back.
+  const res = await prisma.laundrySess.updateMany({
+    where: { id: laundrySessionId, status: "ACTIVE", endsAt: { lte: new Date() } },
+    data: { status: "COMPLETED" },
+  });
+  if (res.count > 0) return;
+  const fresh = await prisma.laundrySess.findUnique({ where: { id: laundrySessionId } });
+  if (fresh?.status !== "ACTIVE" || fresh.endsAt <= new Date()) return;
+  const remainingSec = Math.ceil((fresh.endsAt.getTime() - Date.now()) / 1000);
+  try {
+    await hardware.setSwitchTimed(hardware.switchRowEp(sess.machine), remainingSec + 120);
+  } catch (e) {
+    logger.error("laundry", "Re-open after extension race", e);
   }
 }
 
