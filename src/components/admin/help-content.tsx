@@ -110,6 +110,7 @@ const sections: Section[] = [
       "Oversigt: Se status for alle maskiner og brusere (ledig / i brug / udløbet).",
       "Vaskemaskiner & tørretumblere: Opret maskiner med pris, varighed og tilknyttet Shelly-relæ.",
       "Grupper: Saml maskiner i en gruppe (f.eks. 'Vaskeri A') og generer én QR-kode som dækker alle maskiner i gruppen.",
+      "Lav guide (Word): Under Vaskemaskiner og Tørretumblere laver knappen en A4-side med QR-kode, priser og tre trin på dansk, engelsk og tysk — klar til at printe og hænge op.",
       "Brusere: Opret brusere med pris pr. minut, min/max varighed, og valgfri pause-funktion (gæsten kan pause op til 5 min ad gangen).",
       "Gæsten scanner QR-koden, vælger maskine/tid, betaler via MobilePay/kort (QuickPay), og relæet tændes automatisk.",
       "Brusere: Gæsten kan købe ekstra tid undervejs direkte fra den aktive timer-side.",

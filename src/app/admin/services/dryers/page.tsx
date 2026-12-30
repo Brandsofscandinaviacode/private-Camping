@@ -25,6 +25,8 @@ export default async function AdminDryersPage() {
         <LaundrySettings
           kind="DRYER"
           baseUrl={settings.site_url || ""}
+          cardPayment={settings.quickpay_enabled === "true"}
+          campName={settings.camp_name?.trim() || ""}
           machines={laundryMachines.map((m) => ({
             id: m.id,
             name: m.name,

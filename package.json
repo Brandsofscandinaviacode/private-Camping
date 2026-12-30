@@ -20,6 +20,7 @@
     "bcryptjs": "^3.0.3",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
+    "docx": "^9.22.0",
     "dotenv": "^17.4.0",
     "iron-session": "^8.0.4",
     "isomorphic-dompurify": "^3.9.0",

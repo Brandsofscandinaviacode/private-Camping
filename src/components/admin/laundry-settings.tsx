@@ -1,8 +1,9 @@
 "use client";
 
 import { useState, useTransition, useEffect, useRef } from "react";
-import { Plus, Save, Trash2, Loader2, WashingMachine, Wind, Clock, QrCode, Download } from "lucide-react";
+import { Plus, Save, Trash2, Loader2, WashingMachine, Wind, Clock, QrCode, Download, FileText } from "lucide-react";
 import QRCode from "qrcode";
+import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -14,6 +15,7 @@ import {
   createLaundryProgram,
   updateLaundryProgram,
   deleteLaundryProgram,
+  getLaundryMachines,
 } from "@/lib/actions";
 
 function QRPreview({ url }: { url: string }) {
@@ -74,6 +76,9 @@ interface LaundrySettingsProps {
   machines: Machine[];
   kind?: KindFilter;
   baseUrl?: string;
+  /** Card payments on — decides what the printed guide tells guests to do. */
+  cardPayment?: boolean;
+  campName?: string;
 }
 
 function ProgramRow({ program }: { program: Program }) {
@@ -258,7 +263,13 @@ function ProgramList({ machineId, programs }: { machineId: number; programs: Pro
   );
 }
 
-function MachineRow({ machine, kindLocked, baseUrl }: { machine: Machine; kindLocked: boolean; baseUrl: string }) {
+function MachineRow({ machine, kindLocked, baseUrl, cardPayment, campName }: {
+  machine: Machine;
+  kindLocked: boolean;
+  baseUrl: string;
+  cardPayment: boolean;
+  campName: string;
+}) {
   const [isPending, startTransition] = useTransition();
   const [values, setValues] = useState({
     name: machine.name,
@@ -283,6 +294,7 @@ function MachineRow({ machine, kindLocked, baseUrl }: { machine: Machine; kindLo
   const [error, setError] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [showQR, setShowQR] = useState(false);
+  const [makingGuide, setMakingGuide] = useState(false);
 
   const qrUrl = (() => {
     const base = baseUrl || (typeof window !== "undefined" ? window.location.origin : "");
@@ -303,6 +315,43 @@ function MachineRow({ machine, kindLocked, baseUrl }: { machine: Machine; kindLo
       a.click();
     } catch (e) {
       console.error("QR generation error:", e);
+    }
+  }
+
+  async function downloadGuide() {
+    setMakingGuide(true);
+    try {
+      // The saved machine is what guests meet, not unsaved edits on screen.
+      const [machines, { buildLaundryGuide }] = await Promise.all([getLaundryMachines(), import("@/lib/laundry-guide")]);
+      const m = machines.find((x) => x.id === machine.id);
+      if (!m) { toast.error("Maskinen findes ikke længere"); return; }
+      const blob = await buildLaundryGuide({
+        name: m.name,
+        kind: m.kind,
+        location: m.location,
+        url: qrUrl,
+        billingMode: m.billingMode,
+        durationMinutes: m.durationMinutes,
+        pricePerUse: m.pricePerUse,
+        pricePerMinute: m.pricePerMinute,
+        maxReservationDKK: m.maxReservationDKK,
+        programs: m.programs.filter((p) => p.enabled),
+        cardPayment,
+        campName,
+      });
+      const href = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      const slug = m.name.toLowerCase().replace(/æ/g, "ae").replace(/ø/g, "oe").replace(/å/g, "aa").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+      a.download = `guide-${slug || m.id}.docx`;
+      a.href = href;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(href), 10_000);
+      if (!m.enabled) toast.warning(`${m.name} er slået fra — QR-koden virker først, når den er slået til`);
+    } catch (e) {
+      console.error("Guide error:", e);
+      toast.error("Guiden kunne ikke laves — prøv igen");
+    } finally {
+      setMakingGuide(false);
     }
   }
 
@@ -576,6 +625,10 @@ function MachineRow({ machine, kindLocked, baseUrl }: { machine: Machine; kindLo
           <Download className="h-3 w-3 mr-1.5" />
           Download PNG
         </Button>
+        <Button variant="outline" size="sm" disabled={makingGuide} onClick={downloadGuide}>
+          {makingGuide ? <Loader2 className="h-3 w-3 mr-1.5 animate-spin" /> : <FileText className="h-3 w-3 mr-1.5" />}
+          Lav guide (Word)
+        </Button>
         {!confirmDelete ? (
           <Button variant="outline" size="sm" onClick={() => setConfirmDelete(true)}>
             <Trash2 className="h-3 w-3 mr-1.5" />
@@ -596,7 +649,7 @@ function MachineRow({ machine, kindLocked, baseUrl }: { machine: Machine; kindLo
   );
 }
 
-export function LaundrySettings({ machines, kind = "ALL", baseUrl = "" }: LaundrySettingsProps) {
+export function LaundrySettings({ machines, kind = "ALL", baseUrl = "", cardPayment = false, campName = "" }: LaundrySettingsProps) {
   const kindLocked = kind !== "ALL";
   const filteredMachines = kindLocked ? machines.filter((m) => m.kind === kind) : machines;
 
@@ -700,7 +753,7 @@ export function LaundrySettings({ machines, kind = "ALL", baseUrl = "" }: Laundr
 
       <div className="space-y-3">
         {filteredMachines.map((m) => (
-          <MachineRow key={m.id} machine={m} kindLocked={kindLocked} baseUrl={baseUrl} />
+          <MachineRow key={m.id} machine={m} kindLocked={kindLocked} baseUrl={baseUrl} cardPayment={cardPayment} campName={campName} />
         ))}
       </div>
 

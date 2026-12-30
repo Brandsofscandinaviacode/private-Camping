@@ -25,6 +25,8 @@ export default async function AdminWashersPage() {
         <LaundrySettings
           kind="WASHER"
           baseUrl={settings.site_url || ""}
+          cardPayment={settings.quickpay_enabled === "true"}
+          campName={settings.camp_name?.trim() || ""}
           machines={laundryMachines.map((m) => ({
             id: m.id, name: m.name, kind: m.kind,
             source: (m.source === "MQTT" ? "MQTT" : "HA") as "HA" | "MQTT",
