@@ -1,8 +1,9 @@
 "use client";
 
 import { useEffect, useRef, useState, useTransition } from "react";
-import { Plus, Save, Trash2, Loader2, Droplets, QrCode, Download } from "lucide-react";
+import { Plus, Save, Trash2, Loader2, Droplets, QrCode, Download, FileText } from "lucide-react";
 import QRCode from "qrcode";
+import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -11,6 +12,7 @@ import {
   createShower,
   updateShower,
   deleteShower,
+  getShowers,
 } from "@/lib/actions";
 
 interface Shower {
@@ -31,6 +33,9 @@ interface Shower {
 interface Props {
   showers: Shower[];
   baseUrl: string;
+  /** Card payments on — decides what the printed guide tells guests to do. */
+  cardPayment: boolean;
+  campName: string;
 }
 
 function QRPreview({ url }: { url: string }) {
@@ -55,7 +60,7 @@ function QRPreview({ url }: { url: string }) {
   );
 }
 
-function ShowerRow({ shower, baseUrl }: { shower: Shower; baseUrl: string }) {
+function ShowerRow({ shower, baseUrl, cardPayment, campName }: { shower: Shower } & Omit<Props, "showers">) {
   const [isPending, startTransition] = useTransition();
   const [values, setValues] = useState({
     name: shower.name,
@@ -74,6 +79,7 @@ function ShowerRow({ shower, baseUrl }: { shower: Shower; baseUrl: string }) {
   const [error, setError] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [showQR, setShowQR] = useState(false);
+  const [makingGuide, setMakingGuide] = useState(false);
 
   const qrUrl = (() => {
     const base = baseUrl || (typeof window !== "undefined" ? window.location.origin : "");
@@ -93,6 +99,33 @@ function ShowerRow({ shower, baseUrl }: { shower: Shower; baseUrl: string }) {
       a.click();
     } catch (e) {
       console.error("QR generation error:", e);
+    }
+  }
+
+  async function downloadGuide() {
+    setMakingGuide(true);
+    try {
+      // The saved shower is what guests meet, not unsaved edits on screen.
+      const [showers, { downloadServiceGuide }] = await Promise.all([getShowers(), import("@/lib/service-guide")]);
+      const s = showers.find((x) => x.id === shower.id);
+      if (!s) { toast.error("Badet findes ikke længere"); return; }
+      await downloadServiceGuide({
+        kind: "SHOWER",
+        name: s.name,
+        location: s.location,
+        url: qrUrl,
+        pricePerMinute: s.pricePerMinute,
+        minMinutes: s.minMinutes,
+        maxMinutes: s.maxMinutes,
+        cardPayment,
+        campName,
+      });
+      if (!s.enabled) toast.warning(`${s.name} er slået fra — QR-koden virker først, når det er slået til`);
+    } catch (e) {
+      console.error("Guide error:", e);
+      toast.error("Guiden kunne ikke laves — prøv igen");
+    } finally {
+      setMakingGuide(false);
     }
   }
 
@@ -269,6 +302,10 @@ function ShowerRow({ shower, baseUrl }: { shower: Shower; baseUrl: string }) {
           <Download className="h-3 w-3 mr-1.5" />
           Download PNG
         </Button>
+        <Button variant="outline" size="sm" disabled={makingGuide} onClick={downloadGuide}>
+          {makingGuide ? <Loader2 className="h-3 w-3 mr-1.5 animate-spin" /> : <FileText className="h-3 w-3 mr-1.5" />}
+          Lav guide (Word)
+        </Button>
         {!confirmDelete ? (
           <Button variant="outline" size="sm" onClick={() => setConfirmDelete(true)}>
             <Trash2 className="h-3 w-3 mr-1.5" />
@@ -289,7 +326,7 @@ function ShowerRow({ shower, baseUrl }: { shower: Shower; baseUrl: string }) {
   );
 }
 
-export function ShowerSettings({ showers, baseUrl }: Props) {
+export function ShowerSettings({ showers, baseUrl, cardPayment, campName }: Props) {
   const [isPending, startTransition] = useTransition();
   const [showAdd, setShowAdd] = useState(false);
   const [newName, setNewName] = useState("");
@@ -364,7 +401,7 @@ export function ShowerSettings({ showers, baseUrl }: Props) {
 
       <div className="space-y-3">
         {showers.map((s) => (
-          <ShowerRow key={s.id} shower={s} baseUrl={baseUrl} />
+          <ShowerRow key={s.id} shower={s} baseUrl={baseUrl} cardPayment={cardPayment} campName={campName} />
         ))}
       </div>
 

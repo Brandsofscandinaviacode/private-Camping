@@ -322,12 +322,12 @@ function MachineRow({ machine, kindLocked, baseUrl, cardPayment, campName }: {
     setMakingGuide(true);
     try {
       // The saved machine is what guests meet, not unsaved edits on screen.
-      const [machines, { buildLaundryGuide }] = await Promise.all([getLaundryMachines(), import("@/lib/laundry-guide")]);
+      const [machines, { downloadServiceGuide }] = await Promise.all([getLaundryMachines(), import("@/lib/service-guide")]);
       const m = machines.find((x) => x.id === machine.id);
       if (!m) { toast.error("Maskinen findes ikke længere"); return; }
-      const blob = await buildLaundryGuide({
+      await downloadServiceGuide({
         name: m.name,
-        kind: m.kind,
+        kind: m.kind === "DRYER" ? "DRYER" : "WASHER",
         location: m.location,
         url: qrUrl,
         billingMode: m.billingMode,
@@ -339,13 +339,6 @@ function MachineRow({ machine, kindLocked, baseUrl, cardPayment, campName }: {
         cardPayment,
         campName,
       });
-      const href = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      const slug = m.name.toLowerCase().replace(/æ/g, "ae").replace(/ø/g, "oe").replace(/å/g, "aa").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
-      a.download = `guide-${slug || m.id}.docx`;
-      a.href = href;
-      a.click();
-      setTimeout(() => URL.revokeObjectURL(href), 10_000);
       if (!m.enabled) toast.warning(`${m.name} er slået fra — QR-koden virker først, når den er slået til`);
     } catch (e) {
       console.error("Guide error:", e);

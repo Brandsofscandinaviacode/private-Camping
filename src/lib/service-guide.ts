@@ -1,4 +1,4 @@
-// The printable guest guide for one washer/dryer: a one-page A4 Word file with
+// The printable guest guide for one washer, dryer or shower: a one-page A4 Word file with
 // QR code, prices and three steps, in Danish with English and German below.
 // Browser-only (draws its icons on a canvas) — import it on click, the Word
 // library is large.
@@ -9,11 +9,16 @@ import {
 } from "docx";
 import QRCode from "qrcode";
 
-export interface LaundryGuideData {
+interface GuideBase {
   name: string;
-  kind: string;
   location: string | null;
   url: string;
+  /** Off: guests can't pay on the phone, the desk starts it for them. */
+  cardPayment: boolean;
+  campName: string;
+}
+export interface LaundryGuideData extends GuideBase {
+  kind: "WASHER" | "DRYER";
   billingMode: string;
   /** Used when the machine has no programs. */
   durationMinutes: number;
@@ -22,10 +27,14 @@ export interface LaundryGuideData {
   maxReservationDKK: number;
   /** Enabled programs only — the ones the guest can pick. */
   programs: Array<{ name: string; durationMinutes: number; pricePerUse: number }>;
-  /** Off: guests can't pay on the phone, the desk starts the machine. */
-  cardPayment: boolean;
-  campName: string;
 }
+export interface ShowerGuideData extends GuideBase {
+  kind: "SHOWER";
+  pricePerMinute: number;
+  minMinutes: number;
+  maxMinutes: number;
+}
+export type ServiceGuideData = LaundryGuideData | ShowerGuideData;
 
 interface Tri { da: string; en: string; de: string }
 interface GuideText {
@@ -36,8 +45,67 @@ interface GuideText {
 
 const dkk = (n: number) => `${Number.isInteger(n) ? n : n.toFixed(2).replace(".", ",")} DKK`;
 
+const SCAN = {
+  heading: "Scan QR-koden",
+  body: "Brug kameraet på din telefon, eller gå til adressen:",
+  en: "Scan the QR code with your phone, or go to the address.",
+  de: "QR-Code mit dem Handy scannen oder die Adresse aufrufen.",
+};
+
+// The guest's own page opens the valve 10 seconds after the payment
+// (SHOWER_WARMUP_MS): with the page closed there is no water, so say so.
+function showerText(m: ShowerGuideData): GuideText {
+  const range = `${m.minMinutes}–${m.maxMinutes}`;
+  return {
+    title: { da: "Sådan bader du", en: "How to use the shower", de: "So benutzen Sie die Dusche" },
+    steps: m.cardPayment
+      ? [
+          SCAN,
+          {
+            heading: "Vælg minutter og betal",
+            body: `Betal på telefonen. Du kan vælge ${range} minutter.`,
+            en: `Choose ${range} minutes and pay on your phone.`,
+            de: `${range} Minuten wählen und am Handy bezahlen.`,
+          },
+          {
+            heading: "Hold siden åben",
+            body: "Gå tilbage til siden, når du har betalt. Vandet starter efter 10 sekunder.",
+            en: "Return to the page after paying and keep it open. The water starts after 10 seconds.",
+            de: "Nach der Zahlung zur Seite zurückkehren und sie geöffnet lassen. Das Wasser startet nach 10 Sekunden.",
+          },
+        ]
+      : [
+          SCAN,
+          {
+            heading: "Betal i receptionen",
+            body: "Så starter vi badet for dig.",
+            en: "Pay at reception – we will start the shower for you.",
+            de: "An der Rezeption bezahlen – wir starten die Dusche für Sie.",
+          },
+          {
+            heading: "Gå i bad",
+            body: "Vandet slukker, når tiden er gået.",
+            en: "The water turns off when the time is up.",
+            de: "Das Wasser schaltet sich nach Ablauf der Zeit aus.",
+          },
+        ],
+    tip: m.cardPayment
+      ? {
+          da: "Du kan holde pause i op til 5 minutter og købe mere tid på siden.",
+          en: "You can pause for up to 5 minutes and buy more time on the page.",
+          de: "Auf der Seite können Sie bis zu 5 Minuten pausieren und mehr Zeit kaufen.",
+        }
+      : {
+          da: "Tiden starter, når vi tænder for badet.",
+          en: "The time starts when we turn on the shower.",
+          de: "Die Zeit startet, sobald wir die Dusche einschalten.",
+        },
+  };
+}
+
 /** What the guide says — follows how the guest page and the relay behave. */
-export function guideText(m: LaundryGuideData): GuideText {
+export function guideText(m: ServiceGuideData): GuideText {
+  if (m.kind === "SHOWER") return showerText(m);
   const dryer = m.kind === "DRYER";
   const metered = m.billingMode === "METERED";
   const hasPrograms = !metered && m.programs.length > 0;
@@ -45,12 +113,6 @@ export function guideText(m: LaundryGuideData): GuideText {
   const en = dryer ? "dryer" : "washing machine";
   const de = dryer ? "der Trockner" : "die Waschmaschine";
 
-  const scan = {
-    heading: "Scan QR-koden",
-    body: "Brug kameraet på din telefon, eller gå til adressen:",
-    en: "Scan the QR code with your phone, or go to the address.",
-    de: "QR-Code mit dem Handy scannen oder die Adresse aufrufen.",
-  };
   const pay = !m.cardPayment
     ? {
         heading: "Betal i receptionen",
@@ -82,7 +144,7 @@ export function guideText(m: LaundryGuideData): GuideText {
     title: dryer
       ? { da: "Sådan tørrer du", en: "How to use the dryer", de: "So benutzen Sie den Trockner" }
       : { da: "Sådan vasker du", en: "How to use the washing machine", de: "So benutzen Sie die Waschmaschine" },
-    steps: [scan, pay, start],
+    steps: [SCAN, pay, start],
     tip: metered
       ? {
           da: "Tryk start inden 10 minutter – ellers slukker maskinen igen.",
@@ -98,7 +160,14 @@ export function guideText(m: LaundryGuideData): GuideText {
 }
 
 /** The price lines under step 2: what it is, how long, what it costs. */
-export function guidePrices(m: LaundryGuideData): Array<[string, string, string]> {
+export function guidePrices(m: ServiceGuideData): Array<[string, string, string]> {
+  if (m.kind === "SHOWER") {
+    const example = Math.min(m.maxMinutes, Math.max(m.minMinutes, 10));
+    return [
+      ["Pris / Price / Preis", "pr. min", dkk(m.pricePerMinute)],
+      ["Eksempel / Example / Beispiel", `${example} min`, dkk(Math.round(example * m.pricePerMinute * 100) / 100)],
+    ];
+  }
   if (m.billingMode === "METERED") return [["Pris / Price / Preis", "pr. minut", dkk(m.pricePerMinute)]];
   if (m.programs.length > 0) return m.programs.map((p) => [p.name, `${p.durationMinutes} min`, dkk(p.pricePerUse)]);
   return [["Pris / Price / Preis", `${m.durationMinutes} min`, dkk(m.pricePerUse)]];
@@ -109,6 +178,7 @@ const ICONS = {
   phone: '<rect width="14" height="20" x="5" y="2" rx="2"/><path d="M12 18h.01"/>',
   card: '<rect width="20" height="14" x="2" y="5" rx="2"/><path d="M2 10h20"/>',
   washer: '<path d="M3 6h3"/><path d="M17 6h.01"/><rect width="18" height="20" x="3" y="2" rx="2"/><circle cx="12" cy="13" r="5"/><path d="M12 18a2.5 2.5 0 0 0 0-5 2.5 2.5 0 0 1 0-5"/>',
+  shower: '<path d="m4 4 2.5 2.5"/><path d="M13.5 6.5a4.95 4.95 0 0 0-7 7"/><path d="M15 5 5 15"/><path d="M14 17v.01"/><path d="M10 16v.01"/><path d="M13 13v.01"/><path d="M16 10v.01"/><path d="M11 20v.01"/><path d="M17 14v.01"/><path d="M20 11v.01"/>',
   dryer: '<path d="M12.8 19.6A2 2 0 1 0 14 16H2"/><path d="M17.5 8a2.5 2.5 0 1 1 2 4H2"/><path d="M9.8 4.4A2 2 0 1 1 11 8H2"/>',
 };
 
@@ -126,7 +196,12 @@ async function iconPng(shapes: string, color: string): Promise<Uint8Array> {
   return pngBytes(canvas.toDataURL("image/png"));
 }
 
-const BRAND = "D9480F";
+/** Colour, icon and name per service; showers are blue like their guest page. */
+const LOOK = {
+  WASHER: { color: "D9480F", icon: ICONS.washer, label: "Vaskemaskine" },
+  DRYER: { color: "D9480F", icon: ICONS.dryer, label: "Tørretumbler" },
+  SHOWER: { color: "0369A1", icon: ICONS.shower, label: "Bad" },
+};
 const INK = "1F2937";
 const MUTED = "4B5563";
 const CARD = "F6F3EF";
@@ -155,8 +230,8 @@ const image = (data: Uint8Array, px: number, alt: string) =>
   new ImageRun({ type: "png", data, transformation: { width: px, height: px }, altText: { name: alt, title: alt, description: alt } });
 const gap = (pt: number) => line({ spacing: { before: 0, after: 0, line: pt * 20, lineRule: "exact" }, children: [] });
 
-function translation(code: string, t: string) {
-  return line({ spacing: { before: 50, after: 0 }, children: [text(`${code}  `, 11, { bold: true, color: BRAND }), text(t, 11, { color: MUTED })] });
+function translation(code: string, t: string, color: string) {
+  return line({ spacing: { before: 50, after: 0 }, children: [text(`${code}  `, 11, { bold: true, color }), text(t, 11, { color: MUTED })] });
 }
 
 function priceTable(rows: Array<[string, string, string]>, width: number, compact: boolean) {
@@ -183,8 +258,8 @@ function priceTable(rows: Array<[string, string, string]>, width: number, compac
   });
 }
 
-export async function buildLaundryGuide(m: LaundryGuideData): Promise<Blob> {
-  const machineIcon = m.kind === "DRYER" ? ICONS.dryer : ICONS.washer;
+async function buildServiceGuide(m: ServiceGuideData): Promise<Blob> {
+  const { color: BRAND, icon: machineIcon, label } = LOOK[m.kind];
   const [qr, phone, card, machineWhite, machineBrand] = await Promise.all([
     QRCode.toDataURL(m.url, { width: 900, margin: 1, errorCorrectionLevel: "M" }).then(pngBytes),
     iconPng(ICONS.phone, WHITE),
@@ -211,7 +286,7 @@ export async function buildLaundryGuide(m: LaundryGuideData): Promise<Blob> {
           margins: { top: compact ? 140 : 260, bottom: compact ? 140 : 260, left: 400, right: 100 },
           verticalAlign: VerticalAlign.CENTER,
           children: [
-            line({ children: [text([m.name, m.location].filter(Boolean).join("  ·  "), 16, { bold: true, color: WHITE })] }),
+            line({ children: [text([m.name, m.location !== m.name && m.location].filter(Boolean).join("  ·  "), 16, { bold: true, color: WHITE })] }),
             line({ heading: HeadingLevel.HEADING_1, children: [text(t.title.da, 40, { bold: true, color: WHITE })] }),
             line({ children: [text(t.title.en, 13, { color: WHITE })] }),
             line({ children: [text(t.title.de, 13, { color: WHITE })] }),
@@ -221,7 +296,7 @@ export async function buildLaundryGuide(m: LaundryGuideData): Promise<Blob> {
           width: { size: 2400, type: WidthType.DXA },
           shading: fill(BRAND),
           verticalAlign: VerticalAlign.CENTER,
-          children: [line({ alignment: AlignmentType.CENTER, children: [image(machineWhite, 110, m.kind === "DRYER" ? "Tørretumbler" : "Vaskemaskine")] })],
+          children: [line({ alignment: AlignmentType.CENTER, children: [image(machineWhite, 110, label)] })],
         }),
       ],
     })],
@@ -256,8 +331,8 @@ export async function buildLaundryGuide(m: LaundryGuideData): Promise<Blob> {
               line({ heading: HeadingLevel.HEADING_2, children: [text(s.heading, 24, { bold: true })] }),
               line({ spacing: { before: 40, after: 0 }, children: [text(s.body, 14)] }),
               ...extra,
-              translation("EN", s.en),
-              translation("DE", s.de),
+              translation("EN", s.en, BRAND),
+              translation("DE", s.de, BRAND),
             ],
           }),
           ...(visual ? [new TableCell({
@@ -293,8 +368,8 @@ export async function buildLaundryGuide(m: LaundryGuideData): Promise<Blob> {
         margins: { top: 160, bottom: 160, left: 340, right: 240 },
         children: [
           line({ children: [text("Husk: ", 14, { bold: true }), text(t.tip.da, 14)] }),
-          translation("EN", t.tip.en),
-          translation("DE", t.tip.de),
+          translation("EN", t.tip.en, BRAND),
+          translation("DE", t.tip.de, BRAND),
         ],
       })],
     })],
@@ -319,7 +394,7 @@ export async function buildLaundryGuide(m: LaundryGuideData): Promise<Blob> {
         gap(space),
         step(1, card, [gap(6), priceTable(prices, TEXT_W + VISUAL_W - 580, compact)], null),
         gap(space),
-        step(2, machineWhite, [], centered(image(machineBrand, 120, m.kind === "DRYER" ? "Tørretumbler" : "Vaskemaskine"))),
+        step(2, machineWhite, [], centered(image(machineBrand, 120, label))),
         gap(space),
         tip,
         line({ alignment: AlignmentType.CENTER, spacing: { before: 160, after: 0 }, children: [text(m.campName, 11, { bold: true, color: MUTED })] }),
@@ -327,4 +402,16 @@ export async function buildLaundryGuide(m: LaundryGuideData): Promise<Blob> {
     }],
   });
   return Packer.toBlob(doc);
+}
+
+/** Builds the guide and hands it to the browser as guide-<name>.docx. */
+export async function downloadServiceGuide(m: ServiceGuideData): Promise<void> {
+  const blob = await buildServiceGuide(m);
+  const slug = m.name.toLowerCase().replace(/æ/g, "ae").replace(/ø/g, "oe").replace(/å/g, "aa").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+  const href = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.download = `guide-${slug || m.kind.toLowerCase()}.docx`;
+  a.href = href;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(href), 10_000);
 }

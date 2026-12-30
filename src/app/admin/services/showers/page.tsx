@@ -24,6 +24,8 @@ export default async function AdminShowersPage() {
       <div className="pt-2">
         <ShowerSettings
           baseUrl={settings.site_url || ""}
+          cardPayment={settings.quickpay_enabled === "true"}
+          campName={settings.camp_name?.trim() || ""}
           showers={showers.map((s) => ({
             id: s.id,
             name: s.name,
