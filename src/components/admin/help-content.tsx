@@ -127,6 +127,7 @@ const sections: Section[] = [
       "Se samlet omsætning, ubetalte beløb og antal bookinger.",
       "Forbrugsstatistik over tid (el, vand, vask, bad).",
       "Eksportér data til CSV for regnskab.",
+      "Køb på services (vask, bad, servicekredit): vælg en periode under Eksport og hent alle køb og refusioner med tidspunkt, beløb, betalingsform og QuickPay-nummer til afstemning.",
     ],
     link: { href: "/admin/economy", label: "Gå til Økonomi" },
   },

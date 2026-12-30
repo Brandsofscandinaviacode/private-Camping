@@ -15,6 +15,7 @@ import {
   syncInvoicesToAccounting, syncSessionsToAccounting, type MonthlyEconomySummary,
 } from "@/lib/actions";
 import { KpiGrid, Kpi, Section } from "@/components/admin/admin-ui";
+import { ServiceExport } from "@/components/admin/service-export";
 import { fmtDate, siteDayKey } from "@/lib/format";
 
 const monthNames: Record<string, string> = {
@@ -236,6 +237,7 @@ export function EconomyDashboard({ data, accountingEnabled }: EconomyDashboardPr
           )}
           {syncMsg && <p className="w-full text-xs text-muted-foreground mt-1">{syncMsg}</p>}
         </div>
+        <ServiceExport onDownload={downloadCSV} />
       </Section>
     </div>
   );

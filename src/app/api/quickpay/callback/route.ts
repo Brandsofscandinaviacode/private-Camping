@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { verifyCallbackChecksum, isPaymentAccepted } from "@/lib/quickpay";
 import { activateLaundrySession, activateShowerSession, applyShowerExtension } from "@/lib/actions";
 import { logger } from "@/lib/logger";
+import { markServiceCardUndelivered, recordServiceCardPayment } from "@/lib/service-card-payments";
 import { runWithApiAuth } from "@/lib/auth-context";
 import { resolvePrepaidDeposited, restorePrepaidPowerIfFunded, prepaidShortfall } from "@/lib/prepaid";
 import { invoiceRemaining, recordQuickPayPayment } from "@/lib/payments";
@@ -37,6 +38,7 @@ export async function POST(req: NextRequest) {
     }
 
     const paidAmountOere = getCallbackAmount(body);
+    const orderId = typeof body.order_id === "string" ? body.order_id : null;
 
     // 1. Check session payments
     const session = await prisma.session.findFirst({
@@ -115,6 +117,7 @@ export async function POST(req: NextRequest) {
     // 3. Check laundry payments
     const laundrySess = await prisma.laundrySess.findFirst({
       where: { paymentId: quickpayId },
+      include: { machine: { select: { name: true } } },
     });
 
     if (laundrySess) {
@@ -133,6 +136,17 @@ export async function POST(req: NextRequest) {
         logger.warn("quickpay", `Laundry ${laundrySess.id}: callback for a use cancelled at the desk — ignored`);
         return NextResponse.json({ status: "ok", type: "laundry_cancelled", id: laundrySess.id });
       }
+      // Only the first callback for a purchase: later ones find it started.
+      if (laundrySess.status === "PENDING" || laundrySess.status === "CANCELLED") {
+        await recordServiceCardPayment({
+          quickpayId,
+          orderId,
+          serviceKind: "LAUNDRY",
+          serviceId: laundrySess.id,
+          label: laundrySess.machine.name,
+          amount: laundrySess.billingMode === "METERED" ? null : laundrySess.chargedAmount ?? laundrySess.pricePaid,
+        });
+      }
       // A guest who took longer than the pending TTL on the card page arrives
       // here with an auto-CANCELLED row but a captured payment. Re-open it if
       // the machine is still free; otherwise flag it loudly for a refund.
@@ -143,6 +157,7 @@ export async function POST(req: NextRequest) {
         });
         if (busy) {
           logger.error("quickpay", `Laundry ${laundrySess.id}: paid after cancel but machine busy — REFUND ${quickpayId} manually`);
+          await markServiceCardUndelivered(quickpayId);
           return NextResponse.json({ status: "ok", type: "laundry_late_busy", id: laundrySess.id });
         }
         await prisma.laundrySess.update({ where: { id: laundrySess.id }, data: { status: "PENDING" } });
@@ -156,17 +171,19 @@ export async function POST(req: NextRequest) {
     // 4. Check shower payments
     const showerSess = await prisma.showerSess.findFirst({
       where: { paymentId: quickpayId },
-      include: { shower: { select: { pricePerMinute: true } } },
+      include: { shower: { select: { name: true, pricePerMinute: true } } },
     });
 
     if (showerSess) {
+      // The purchase itself, or extra minutes bought while it runs — the guest
+      // may finish on the card page after the shower has ended.
+      const firstPurchase = showerSess.status === "PENDING" || showerSess.status === "CANCELLED";
       if (paidAmountOere !== null) {
         // For an extension the link was for the extra minutes only — pricePaid
         // is the running total, so comparing against it rejected every extension.
-        const isExtension = showerSess.status === "ACTIVE" || showerSess.status === "PAUSED";
-        const expectedDKK = isExtension
-          ? (showerSess.pendingMinutes ?? 0) * showerSess.shower.pricePerMinute
-          : showerSess.pricePaid;
+        const expectedDKK = firstPurchase
+          ? showerSess.pricePaid
+          : (showerSess.pendingMinutes ?? 0) * showerSess.shower.pricePerMinute;
         const expectedOere = Math.round(expectedDKK * 100);
         if (paidAmountOere < expectedOere) {
           logger.error("quickpay", `Shower ${showerSess.id}: amount mismatch — paid ${paidAmountOere} øre, expected ${expectedOere} øre`);
@@ -177,6 +194,18 @@ export async function POST(req: NextRequest) {
         logger.warn("quickpay", `Shower ${showerSess.id}: callback for a use cancelled at the desk — ignored`);
         return NextResponse.json({ status: "ok", type: "shower_cancelled", id: showerSess.id });
       }
+      const extension = !firstPurchase && (showerSess.pendingMinutes ?? 0) > 0;
+      if (firstPurchase || extension) {
+        await recordServiceCardPayment({
+          quickpayId,
+          orderId,
+          serviceKind: "SHOWER",
+          serviceId: showerSess.id,
+          label: showerSess.shower.name,
+          amount: extension ? (showerSess.pendingMinutes ?? 0) * showerSess.shower.pricePerMinute : showerSess.pricePaid,
+          extension,
+        });
+      }
       if (showerSess.status === "CANCELLED") {
         const busy = await prisma.showerSess.findFirst({
           where: { showerId: showerSess.showerId, status: { in: ["ACTIVE", "PAUSED"] }, endsAt: { gt: new Date() } },
@@ -184,6 +213,7 @@ export async function POST(req: NextRequest) {
         });
         if (busy) {
           logger.error("quickpay", `Shower ${showerSess.id}: paid after cancel but shower busy — REFUND ${quickpayId} manually`);
+          await markServiceCardUndelivered(quickpayId);
           return NextResponse.json({ status: "ok", type: "shower_late_busy", id: showerSess.id });
         }
         await prisma.showerSess.update({ where: { id: showerSess.id }, data: { status: "PENDING" } });
@@ -196,6 +226,15 @@ export async function POST(req: NextRequest) {
       } else if (showerSess.status === "ACTIVE" || showerSess.status === "PAUSED") {
         await runWithApiAuth(() => applyShowerExtension(showerSess.id));
         logger.info("quickpay", `Shower session ${showerSess.id} extended`);
+      }
+      if (extension) {
+        // Applied minutes are cleared; still pending on an ended shower means
+        // the guest paid for time that was never given.
+        const after = await prisma.showerSess.findUnique({ where: { id: showerSess.id }, select: { status: true, pendingMinutes: true } });
+        if (after && (after.pendingMinutes ?? 0) > 0 && after.status !== "ACTIVE" && after.status !== "PAUSED") {
+          logger.error("quickpay", `Shower ${showerSess.id}: extra minutes paid after the shower ended — REFUND ${quickpayId} manually`);
+          await markServiceCardUndelivered(quickpayId);
+        }
       }
       return NextResponse.json({ status: "ok", type: "shower", id: showerSess.id });
     }

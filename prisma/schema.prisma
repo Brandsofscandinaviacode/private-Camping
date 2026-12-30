@@ -611,6 +611,27 @@ model LaundrySess {
 // laundry and showers) with who, when and why. A sale also has a Payment row.
 //   reason SALE | COMPENSATION | REMOVED | USED | REFUNDED
 // ──────────────────────────────────────────────
+/// One accepted QuickPay payment for a laundry/shower use, as QuickPay sees it.
+/// A shower can have several (extra minutes), and the use only remembers the
+/// last one. No relation on purpose: the money stays documented when a
+/// machine is deleted. Feeds the service export used for reconciliation.
+model ServiceCardPayment {
+  id          Int      @id @default(autoincrement())
+  quickpayId  String   @unique                        // QuickPay transaction id
+  orderId     String?                                 // QuickPay order number, e.g. "L7k3f2"
+  serviceKind String                                  // LAUNDRY | SHOWER
+  serviceId   Int                                     // LaundrySess / ShowerSess id
+  label       String                                  // machine/shower name at the time
+  amount      Float?                                  // DKK; null = reservation (metered), final price is on the use
+  extension   Boolean  @default(false)                // extra shower minutes
+  undelivered Boolean  @default(false)                // paid, but the machine/shower never ran — refund in QuickPay
+  createdAt   DateTime @default(now())                // when QuickPay confirmed the payment
+
+  @@index([createdAt])
+  @@index([serviceKind, serviceId])
+  @@map("service_card_payments")
+}
+
 model ServiceCreditEntry {
   id         Int      @id @default(autoincrement())
   sessionId  Int                                     // the stay

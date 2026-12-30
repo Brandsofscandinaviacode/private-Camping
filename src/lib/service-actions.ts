@@ -35,6 +35,7 @@ import {
   serviceDeviceOnline,
   type ServiceKind,
 } from "./service-ops";
+import { buildServiceExport, serviceExportCsv, summarizeServiceExport } from "./service-export";
 
 const PENDING_PAYMENT_TTL_MS = 15 * 60 * 1000;
 
@@ -585,6 +586,20 @@ export async function getServiceHistory(opts: { days?: number; kind?: "ALL" | Se
       uses: todayRows.length,
     },
   };
+}
+
+/**
+ * Økonomi → Eksport: every laundry/shower purchase, credit sale and refund in
+ * a period (site days, both included) as CSV, with a total per payment method
+ * to reconcile against the till and QuickPay.
+ */
+export async function exportServicePurchasesCSV(fromDay: string, toDay: string) {
+  await requireAuth();
+  const isDay = (d: unknown): d is string => typeof d === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d) && !Number.isNaN(Date.parse(d));
+  if (!isDay(fromDay) || !isDay(toDay)) return { ok: false as const, message: "Vælg en gyldig periode" };
+  if (fromDay > toDay) return { ok: false as const, message: "Fra-datoen skal ligge før til-datoen" };
+  const rows = await buildServiceExport(siteDayStart(fromDay), siteDayStart(toDay, 1));
+  return { ok: true as const, csv: serviceExportCsv(rows), ...summarizeServiceExport(rows) };
 }
 
 // ──────────────────────────────────────────────
