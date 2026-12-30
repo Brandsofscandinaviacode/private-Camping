@@ -272,9 +272,12 @@ export async function buildLaundryGuide(m: LaundryGuideData): Promise<Blob> {
     });
   };
 
+  // Guests type this by hand: shrink a long address rather than break it.
+  const shown = m.url.replace(/^https?:\/\//, "");
+  const addressPt = Math.max(9, Math.min(13, Math.floor((TEXT_W - 580) / 20 / (0.55 * shown.length) * 2) / 2));
   const address = line({
     spacing: { before: 60, after: 60 },
-    children: [new ExternalHyperlink({ link: m.url, children: [text(m.url.replace(/^https?:\/\//, ""), 13, { bold: true, color: BRAND })] })],
+    children: [new ExternalHyperlink({ link: m.url, children: [text(shown, addressPt, { bold: true, color: BRAND })] })],
   });
   const centered = (img: ImageRun) => line({ alignment: AlignmentType.CENTER, children: [img] });
 
