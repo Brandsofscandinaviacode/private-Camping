@@ -500,6 +500,7 @@ model ShowerSess {
   startedAt       DateTime @default(now())
   endsAt          DateTime                          // When the shower will auto-close (adjusted on pause/extend)
   status          String   @default("PENDING")      // PENDING | ACTIVE | PAUSED | COMPLETED | CANCELLED
+  waterStartedAt  DateTime?                         // When the valve was opened (by the guest's page or the sweep); null = not yet
 
   // Pause state
   pausedAt        DateTime?                         // When the current pause started

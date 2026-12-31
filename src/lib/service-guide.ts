@@ -52,8 +52,8 @@ const SCAN = {
   de: "QR-Code mit dem Handy scannen oder die Adresse aufrufen.",
 };
 
-// The guest's own page opens the valve 10 seconds after the payment
-// (SHOWER_WARMUP_MS): with the page closed there is no water, so say so.
+// The water starts by itself 10 seconds after the payment (SHOWER_WARMUP_MS),
+// whether or not the guest is back on the page.
 function showerText(m: ShowerGuideData): GuideText {
   const range = `${m.minMinutes}–${m.maxMinutes}`;
   return {
@@ -68,10 +68,10 @@ function showerText(m: ShowerGuideData): GuideText {
             de: `${range} Minuten wählen und am Handy bezahlen.`,
           },
           {
-            heading: "Hold siden åben",
-            body: "Gå tilbage til siden, når du har betalt. Vandet starter efter 10 sekunder.",
-            en: "Return to the page after paying and keep it open. The water starts after 10 seconds.",
-            de: "Nach der Zahlung zur Seite zurückkehren und sie geöffnet lassen. Das Wasser startet nach 10 Sekunden.",
+            heading: "Gå i bad",
+            body: "Vandet starter selv ca. 10 sekunder efter betalingen. Vær klar, før du betaler.",
+            en: "The water starts by itself about 10 seconds after payment. Be ready before you pay.",
+            de: "Das Wasser startet etwa 10 Sekunden nach der Zahlung von selbst. Machen Sie sich vorher bereit.",
           },
         ]
       : [

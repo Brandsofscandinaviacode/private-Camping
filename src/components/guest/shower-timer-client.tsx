@@ -45,7 +45,8 @@ export function ShowerTimerClient({ initial }: { initial: State }) {
 
   const token = initial.accessToken;
 
-  const relayStartedRef = useRef(initial.warmupSecondsLeft <= 0);
+  // Ask once per page load; the server opens the valve only the first time.
+  const relayStartedRef = useRef(false);
 
   const pollRef = useRef<number | null>(null);
   useEffect(() => {

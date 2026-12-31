@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { v4 as uuidv4 } from "uuid";
 import { prisma } from "./prisma";
+import type { Prisma } from "@/generated/prisma/client";
 import { readGlobalSettings } from "./settings";
 import { scrubText } from "./mcp/redact";
 import { arrivedNotCheckedInWhere, cancelledReservationWhere, expiredReservationWhere, openReservationWhere, overdueStayWhere, hasArrivedNotCheckedIn } from "./booking-status";
@@ -6312,6 +6313,7 @@ async function createMeteredLaundryPaymentPortal(
 //  SHOWERS — Shared facility with per-minute billing + pause timer
 // ══════════════════════════════════════════════════════════════════
 
+const VALVE_RETRY_MS = 30 * 1000;        // how long the sweep keeps trying a valve that doesn't answer
 const PAUSE_MAX_MS = 5 * 60 * 1000;      // 5 minutes max pause
 const PAUSE_COOLDOWN_MS = 10 * 1000;     // 10 s between pauses
 const SHOWER_WARMUP_MS = 10 * 1000;      // 10 s warmup before relay turns on
@@ -6653,7 +6655,7 @@ export async function createShowerPayment(
 /**
  * Called when the QuickPay callback accepts the payment, or right after a
  * start paid from credit / balance / the stay's bill. Flips the status; the
- * client opens the valve after the warm-up.
+ * valve opens after the warm-up.
  */
 /** Auth-guarded entry point (server action). Cron/webhooks call it inside
  *  runWithApiAuth; in-module callers use activateShowerSessionInternal directly. */
@@ -6694,27 +6696,38 @@ async function activateShowerSessionInternal(pendingId: number) {
   });
   if (fromCard) await takeCreditOnCardActivation("shower", sess.id, sess.sessionId, sess.creditUsed, sess.shower.name);
 
-  // Relay is NOT turned on here — client calls startShowerRelay() after the 10s warmup countdown
+  // Relay is NOT turned on here: after the 10 s warm-up the guest's page asks for
+  // it (startShowerRelay), and the sweep does it when the page isn't open.
 }
 
-/** Turn on the shower relay after warmup countdown. Called by the client. */
-export async function startShowerRelay(showerSessionId: number, accessToken?: string): Promise<{ ok: boolean; message: string }> {
-  const sess = await prisma.showerSess.findUnique({
-    where: { id: showerSessionId },
-    include: { shower: true },
-  });
-  if (!sess) return { ok: false, message: "Session ikke fundet" };
-  if (!accessToken || sess.accessToken !== accessToken) return { ok: false, message: "Ugyldig adgang" };
-  if (sess.status !== "ACTIVE") return { ok: false, message: "Session er ikke aktiv" };
-
-  const remainingSec = Math.max(0, Math.ceil((new Date(sess.endsAt).getTime() - Date.now()) / 1000));
+/**
+ * Open the valve once for a paid shower. The guest's page and the 5 s sweep both
+ * ask for it; waterStartedAt decides who does it. If the valve doesn't answer:
+ * no water, no charge — cancelled and refunded, or with `retry` left for the
+ * next sweep.
+ */
+async function openShowerValve(
+  sess: Prisma.ShowerSessGetPayload<{ include: { shower: true } }>,
+  opts: { retry?: boolean } = {},
+): Promise<{ ok: boolean; message: string }> {
+  const remainingSec = Math.max(0, Math.ceil((sess.endsAt.getTime() - Date.now()) / 1000));
   if (remainingSec <= 0) return { ok: false, message: "Tiden er udløbet" };
+
+  const claimed = await prisma.showerSess.updateMany({
+    where: { id: sess.id, status: "ACTIVE", waterStartedAt: null },
+    data: { waterStartedAt: new Date() },
+  });
+  if (claimed.count === 0) return { ok: true, message: "Bruser startet" };
 
   try {
     // Turn on relay with hardware auto-off safety net (remaining time + 60s buffer)
     await hardware.setSwitchTimed(hardware.switchRowEp(sess.shower), remainingSec + 60);
   } catch (e) {
-    logger.error("shower", "Shower relay start failed", e);
+    logger.error("shower", `Shower relay start failed${opts.retry ? " — prøver igen" : ""}`, e);
+    if (opts.retry) {
+      await prisma.showerSess.updateMany({ where: { id: sess.id, status: "ACTIVE" }, data: { waterStartedAt: null } });
+      return { ok: false, message: "Bruseren svarede ikke — prøver igen" };
+    }
     // No water, no charge: cancel and put the money back where it came from.
     await cancelAndRefundService("SHOWER", sess.id, {
       reason: "Bruseren kunne ikke tændes (relæet svarede ikke)",
@@ -6730,6 +6743,18 @@ export async function startShowerRelay(showerSessionId: number, accessToken?: st
   }
 
   return { ok: true, message: "Bruser startet" };
+}
+
+/** Turn on the shower relay after warmup countdown. Called by the client. */
+export async function startShowerRelay(showerSessionId: number, accessToken?: string): Promise<{ ok: boolean; message: string }> {
+  const sess = await prisma.showerSess.findUnique({
+    where: { id: showerSessionId },
+    include: { shower: true },
+  });
+  if (!sess) return { ok: false, message: "Session ikke fundet" };
+  if (!accessToken || sess.accessToken !== accessToken) return { ok: false, message: "Ugyldig adgang" };
+  if (sess.status !== "ACTIVE") return { ok: false, message: "Session er ikke aktiv" };
+  return openShowerValve(sess);
 }
 
 /**
@@ -6919,6 +6944,7 @@ export async function resumeShower(showerSessionId: number, accessToken?: string
       pausedAt: null,
       pauseRemainingMs: null,
       pauseResumedAt: new Date(),
+      waterStartedAt: sess.waterStartedAt ?? new Date(),
     },
   });
 
@@ -7490,6 +7516,7 @@ async function checkShowerSessionsInternal() {
         pausedAt: null,
         pauseRemainingMs: null,
         pauseResumedAt: new Date(),
+        waterStartedAt: sess.waterStartedAt ?? new Date(),
       },
     });
     try {
@@ -7498,7 +7525,21 @@ async function checkShowerSessionsInternal() {
     } catch (e) { logger.error("shower", "Auto-resume on", e); }
   }
 
-  // 2) Expire active sessions whose endsAt has passed
+  // 2) Water for paid showers whose page isn't open (the guest paid in an app
+  //    and hasn't come back, or closed the browser).
+  const waiting = await prisma.showerSess.findMany({
+    where: { status: "ACTIVE", waterStartedAt: null, startedAt: { lte: new Date(now.getTime() - SHOWER_WARMUP_MS) }, endsAt: { gt: now } },
+    include: { shower: true },
+  });
+  for (const sess of waiting) {
+    // Right after a restart the MQTT connection may not be up yet: don't let
+    // that cancel a shower that is already running.
+    const retry = process.uptime() < 60 || now.getTime() < sess.startedAt.getTime() + SHOWER_WARMUP_MS + VALVE_RETRY_MS;
+    const res = await openShowerValve(sess, { retry });
+    if (res.ok) logger.info("shower", `${sess.shower.name} (shower:${sess.id}): vandet tændt af serveren`);
+  }
+
+  // 3) Expire active sessions whose endsAt has passed
   const expired = await prisma.showerSess.findMany({
     where: { status: "ACTIVE", endsAt: { lte: now } },
     include: { shower: true },
@@ -7532,7 +7573,7 @@ async function checkShowerSessionsInternal() {
     }
   }
 
-  // 3) Clean up stale pending sessions
+  // 4) Clean up stale pending sessions
   await expireStaleShowerPendings();
 
   return {

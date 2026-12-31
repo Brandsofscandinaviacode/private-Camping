@@ -354,7 +354,7 @@ export async function adminStartService(input: DeskStartInput): Promise<Result> 
         ? await tx.laundrySess.create({
             data: { ...common, machineId: input.id, durationMinutes: minutes, programId: program?.id ?? null, programName: program?.name ?? null },
           })
-        : await tx.showerSess.create({ data: { ...common, showerId: input.id, minutesPaid: minutes } });
+        : await tx.showerSess.create({ data: { ...common, showerId: input.id, minutesPaid: minutes, waterStartedAt: new Date() } });
 
       if (isDeskPayMethod(method)) {
         const payment = await tx.payment.create({
