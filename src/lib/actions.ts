@@ -6424,6 +6424,13 @@ export async function getPublicShower(showerId: number) {
     (active.status === "ACTIVE" && new Date(active.endsAt) > now) ||
     active.status === "PAUSED"
   );
+  // On pause the clock stands still; count the rest of the longest pause too.
+  let freeAt: Date | null = null;
+  if (isBusy) {
+    freeAt = active.status === "PAUSED"
+      ? new Date(Math.max(now.getTime(), (active.pausedAt ?? now).getTime() + PAUSE_MAX_MS) + (active.pauseRemainingMs ?? 0))
+      : active.endsAt;
+  }
 
   return {
     id: shower.id,
@@ -6433,6 +6440,8 @@ export async function getPublicShower(showerId: number) {
     minMinutes: shower.minMinutes,
     maxMinutes: shower.maxMinutes,
     available: !isBusy,
+    minutesLeft: freeAt ? Math.max(0, Math.ceil((freeAt.getTime() - now.getTime()) / 60000)) : 0,
+    freeAt: freeAt?.toISOString() ?? null,
     // Without card payments only a guest with a stay (portal link) can start one
     cardPayment: (await readGlobalSettings()).quickpay_enabled === "true",
   };

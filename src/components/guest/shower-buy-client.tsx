@@ -1,12 +1,13 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { Droplets, Loader2, Minus, Plus, ArrowLeft, Tent, XCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
-import { createShowerPayment } from "@/lib/actions";
+import { createShowerPayment, getPublicShower } from "@/lib/actions";
 import { type Locale, detectLocale, getTranslations } from "@/lib/guest-translations";
+import { BusyWait } from "./busy-wait";
 import { LanguagePicker } from "./language-picker";
 
 interface Shower {
@@ -17,17 +18,37 @@ interface Shower {
   minMinutes: number;
   maxMinutes: number;
   available: boolean;
+  minutesLeft: number;
+  freeAt: string | null;
   cardPayment: boolean;
 }
 
-export function ShowerBuyClient({ shower, guestToken }: { shower: Shower; guestToken: string | null }) {
+export function ShowerBuyClient({ shower: initialShower, guestToken }: { shower: Shower; guestToken: string | null }) {
   const [locale, setLocale] = useState<Locale>(detectLocale);
   const tx = getTranslations(locale);
+  const [shower, setShower] = useState(initialShower);
   const [minutes, setMinutes] = useState<number>(
     Math.min(10, Math.max(shower.minMinutes, Math.floor((shower.minMinutes + shower.maxMinutes) / 2)))
   );
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const refresh = useCallback(async () => {
+    try {
+      const fresh = await getPublicShower(initialShower.id);
+      if (fresh) setShower(fresh);
+    } catch { /* offline for a moment — the next poll catches up */ }
+  }, [initialShower.id]);
+
+  // Follow free/busy, but not while the guest's own purchase is on its way.
+  useEffect(() => {
+    if (loading) return;
+    const interval = setInterval(refresh, 15_000);
+    // Phones freeze timers in the background: correct the page on return.
+    const onVisible = () => { if (document.visibilityState === "visible") refresh(); };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => { clearInterval(interval); document.removeEventListener("visibilitychange", onVisible); };
+  }, [refresh, loading]);
 
   const price = +(minutes * shower.pricePerMinute).toFixed(2);
   // A stay's guest is charged on credit/balance/bill; a QR guest can only pay
@@ -48,6 +69,8 @@ export function ShowerBuyClient({ shower, guestToken }: { shower: Shower; guestT
       const res = await createShowerPayment(shower.id, minutes, guestToken ?? undefined);
       if (!res.ok) {
         setError(res.message);
+        // Someone else may just have taken the shower.
+        await refresh();
         setLoading(false);
         return;
       }
@@ -73,7 +96,7 @@ export function ShowerBuyClient({ shower, guestToken }: { shower: Shower; guestT
             <CardContent className="py-8 text-center">
               <XCircle className="h-10 w-10 mx-auto mb-3 text-orange-500" />
               <h1 className="text-lg font-bold">{shower.name} {tx.occupied}</h1>
-              <p className="text-sm text-muted-foreground mt-2">{tx.tryAgainLater}</p>
+              <BusyWait locale={locale} what="shower" minutesLeft={shower.minutesLeft} freeAt={shower.freeAt} />
               <LanguagePicker locale={locale} onChange={setLocale} />
               <Link href="/services">
                 <Button variant="outline" className="mt-5" size="sm">

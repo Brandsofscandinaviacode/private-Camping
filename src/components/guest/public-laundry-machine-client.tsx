@@ -5,8 +5,8 @@ import { WashingMachine, Wind, Loader2, Clock, CheckCircle2, XCircle, MapPin, Te
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { getPublicLaundryMachine, createPublicLaundryPayment } from "@/lib/actions";
-import { fmtTime } from "@/lib/format";
 import { type Locale, detectLocale, getTranslations } from "@/lib/guest-translations";
+import { BusyWait, formatDuration } from "./busy-wait";
 import { LanguagePicker } from "./language-picker";
 
 interface Program {
@@ -37,20 +37,6 @@ interface Machine {
 interface Props {
   machine: Machine;
 }
-
-function formatDuration(min: number, locale: Locale): string {
-  if (min < 60) return `${min} min`;
-  const h = Math.floor(min / 60);
-  const m = min % 60;
-  const hLabel = locale === "de" ? "Std" : locale === "en" ? "h" : "t";
-  return m === 0 ? `${h} ${hLabel}` : `${h} ${hLabel} ${m} min`;
-}
-
-const busyLabels = {
-  da: { freeIn: "Ledig om", freeAt: "Ca. kl.", autoUpdate: "Siden skifter selv, når maskinen er ledig." },
-  en: { freeIn: "Available in", freeAt: "At about", autoUpdate: "This page updates by itself when the machine is available." },
-  de: { freeIn: "Frei in", freeAt: "Gegen", autoUpdate: "Die Seite aktualisiert sich, sobald die Maschine frei ist." },
-} as const;
 
 const AUTO_CANCEL_MS = 10 * 60 * 1000;
 
@@ -122,7 +108,6 @@ export function PublicLaundryMachineClient({ machine: initialMachine }: Props) {
     }
   }
 
-  const busy = busyLabels[locale];
   const Icon = machine.kind === "DRYER" ? Wind : WashingMachine;
   const kindLabel = machine.kind === "DRYER" ? tx.dryer : tx.washer;
 
@@ -213,17 +198,13 @@ export function PublicLaundryMachineClient({ machine: initialMachine }: Props) {
             </div>
 
             {!machine.available ? (
-              <div className="text-center py-3" role="status">
-                {/* A metered wash ends when the machine stops: no end time to show. */}
-                {machine.billingMode === "FIXED" && machine.minutesLeft > 0 && (
-                  <>
-                    <p className="text-sm text-muted-foreground">{busy.freeIn}</p>
-                    <p className="text-4xl font-bold tabular-nums mt-1">{formatDuration(machine.minutesLeft, locale)}</p>
-                    <p className="text-sm text-muted-foreground mt-1">{busy.freeAt} {fmtTime(machine.endsAt)}</p>
-                  </>
-                )}
-                <p className="text-xs text-muted-foreground mt-4">{busy.autoUpdate}</p>
-              </div>
+              <BusyWait
+                locale={locale}
+                what="machine"
+                // A metered wash ends when the machine stops: no end time to show.
+                minutesLeft={machine.billingMode === "FIXED" ? machine.minutesLeft : 0}
+                freeAt={machine.endsAt}
+              />
             ) : machine.billingMode === "METERED" ? (
               <>
                 <div className="text-center mb-4">
