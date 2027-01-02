@@ -22,6 +22,7 @@ interface Shower {
   name: string;
   location: string | null;
   pricePerMinute: number;
+  serviceFee: number;
   minMinutes: number;
   maxMinutes: number;
   code: string | null;
@@ -74,7 +75,7 @@ export function ServicesOverviewClient({ services }: { services: ServicesPayload
             <div className="min-w-0">
               <div className="font-medium truncate">{item.name}</div>
               <div className="text-xs text-muted-foreground">
-                {item.pricePerMinute.toFixed(2)} DKK/min &middot; {item.minMinutes}–{item.maxMinutes} min
+                {item.pricePerMinute.toFixed(2)} DKK/min{item.serviceFee > 0 && ` + ${item.serviceFee.toFixed(2)} DKK gebyr`} &middot; {item.minMinutes}–{item.maxMinutes} min
               </div>
             </div>
           </div>

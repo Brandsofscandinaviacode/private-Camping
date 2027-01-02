@@ -16,6 +16,7 @@ import {
   updateLaundryProgram,
   deleteLaundryProgram,
   getLaundryMachines,
+  resolveServiceCode,
 } from "@/lib/actions";
 
 function QRPreview({ url }: { url: string }) {
@@ -325,11 +326,15 @@ function MachineRow({ machine, kindLocked, baseUrl, cardPayment, campName }: {
       const [machines, { downloadServiceGuide }] = await Promise.all([getLaundryMachines(), import("@/lib/service-guide")]);
       const m = machines.find((x) => x.id === machine.id);
       if (!m) { toast.error("Maskinen findes ikke længere"); return; }
+      const target = m.code ? await resolveServiceCode(m.code) : null;
+      const shortUrl = target && target.type !== "shower" && target.id === m.id ? `${new URL(qrUrl).origin}/${m.code}` : null;
+      if (!shortUrl) toast.info("Giv maskinen en 4-cifret kode, så får guiden en kort adresse");
       await downloadServiceGuide({
         name: m.name,
         kind: m.kind === "DRYER" ? "DRYER" : "WASHER",
         location: m.location,
         url: qrUrl,
+        shortUrl,
         billingMode: m.billingMode,
         durationMinutes: m.durationMinutes,
         pricePerUse: m.pricePerUse,

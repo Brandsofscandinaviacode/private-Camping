@@ -113,6 +113,8 @@ const sections: Section[] = [
       "Lav guide (Word): Under Bade, Vaskemaskiner og Tørretumblere laver knappen en A4-side med QR-kode, priser og tre trin på dansk, engelsk og tysk — klar til at printe og hænge op.",
       "Brusere: Opret brusere med pris pr. minut, min/max varighed, og valgfri pause-funktion (gæsten kan pause op til 5 min ad gangen).",
       "Gæsten scanner QR-koden, vælger maskine/tid, betaler via MobilePay/kort (QuickPay), og relæet tændes automatisk.",
+      "Kort adresse: Skriv maskinens eller badets 4-cifrede kode efter domænet (f.eks. /2001) for at komme direkte til den. Guiden viser den korte adresse.",
+      "Brusere: Servicegebyret lægges til prisen én gang pr. bad, oven i minutprisen.",
       "Brusere: Vandet starter selv ca. 10 sekunder efter betalingen — også hvis gæsten har lukket siden.",
       "Brusere: Gæsten kan købe ekstra tid undervejs direkte fra den aktive timer-side.",
       "Auto-stop sikkerhed (3 lag): 1) Browserens timer slukker relæet → 2) Shellys hardware-timer (toggle_after) slukker selv uden server → 3) Cron-jobbet fanger udløbne sessioner som backup.",

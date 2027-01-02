@@ -470,6 +470,7 @@ model Shower {
   mqttPrefix       String?                          // e.g. shellyplus1pm-abc123
   mqttComponent    String?                          // e.g. switch:0
   pricePerMinute   Float   @default(2)              // DKK per minute
+  serviceFee       Float   @default(0)              // DKK added once per shower, on top of the minutes
   minMinutes       Int     @default(2)
   maxMinutes       Int     @default(30)
   enabled          Boolean @default(true)

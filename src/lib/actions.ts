@@ -47,7 +47,7 @@ import {
   type ReceiptLine,
 } from "./check-in";
 import { checkInHardwarePrecheck, startStayHardware, undoStayHardware, unitHardwareSummary } from "./check-in-hardware";
-import {
+import { showerPrice,
   planGuestFunding,
   fundingPaymentFields,
   fundingNote,
@@ -5345,6 +5345,7 @@ export async function getGuestShowers() {
       name: s.name,
       location: s.location,
       pricePerMinute: s.pricePerMinute,
+      serviceFee: s.serviceFee,
       minMinutes: s.minMinutes,
       maxMinutes: s.maxMinutes,
       available: !isBusy,
@@ -6340,6 +6341,7 @@ export async function createShower(data: {
   mqttPrefix?: string | null;
   mqttComponent?: string | null;
   pricePerMinute: number;
+  serviceFee: number;
   minMinutes: number;
   maxMinutes: number;
   code: string | null;
@@ -6354,6 +6356,7 @@ export async function createShower(data: {
       mqttPrefix: data.mqttPrefix || null,
       mqttComponent: data.mqttComponent || null,
       pricePerMinute: data.pricePerMinute,
+      serviceFee: Math.max(0, data.serviceFee || 0),
       minMinutes: data.minMinutes,
       maxMinutes: data.maxMinutes,
       code: data.code,
@@ -6371,6 +6374,7 @@ export async function updateShower(id: number, data: {
   mqttPrefix?: string | null;
   mqttComponent?: string | null;
   pricePerMinute: number;
+  serviceFee: number;
   minMinutes: number;
   maxMinutes: number;
   enabled: boolean;
@@ -6387,6 +6391,7 @@ export async function updateShower(id: number, data: {
       mqttPrefix: data.mqttPrefix || null,
       mqttComponent: data.mqttComponent || null,
       pricePerMinute: data.pricePerMinute,
+      serviceFee: Math.max(0, data.serviceFee || 0),
       minMinutes: data.minMinutes,
       maxMinutes: data.maxMinutes,
       enabled: data.enabled,
@@ -6439,6 +6444,7 @@ export async function getPublicShower(showerId: number) {
     name: shower.name,
     location: shower.location,
     pricePerMinute: shower.pricePerMinute,
+    serviceFee: shower.serviceFee,
     minMinutes: shower.minMinutes,
     maxMinutes: shower.maxMinutes,
     available: !isBusy,
@@ -6461,6 +6467,7 @@ export async function getPublicServices() {
       name: s.name,
       location: s.location,
       pricePerMinute: s.pricePerMinute,
+      serviceFee: s.serviceFee,
       minMinutes: s.minMinutes,
       maxMinutes: s.maxMinutes,
       code: s.code,
@@ -6561,7 +6568,7 @@ export async function createShowerPayment(
     ? await prisma.session.findUnique({ where: { guestPortalToken } })
     : null;
 
-  const price = +(mins * shower.pricePerMinute).toFixed(2);
+  const price = showerPrice(shower, mins);
   const endsAt = new Date(Date.now() + mins * 60 * 1000);
 
   const settings = await readGlobalSettings();
@@ -6689,7 +6696,7 @@ async function activateShowerSessionInternal(pendingId: number) {
       endsAt,
       // pricePaid is set when the row is created (card: what the link was
       // for, net of credit). Rows from before that kept 0 here.
-      pricePaid: sess.pricePaid > 0 || sess.creditUsed > 0 ? sess.pricePaid : +(mins * sess.shower.pricePerMinute).toFixed(2),
+      pricePaid: sess.pricePaid > 0 || sess.creditUsed > 0 ? sess.pricePaid : showerPrice(sess.shower, mins),
       minutesPaid: mins,
       pendingMinutes: null,
     },

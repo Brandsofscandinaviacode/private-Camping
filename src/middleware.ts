@@ -68,7 +68,7 @@ export async function middleware(request: NextRequest) {
   // (client registration / token / consent) used by Claude connectors.
   const path = request.nextUrl.pathname;
   if (
-    path.startsWith("/guest") || path.startsWith("/shower") || path.startsWith("/laundry") || path.startsWith("/services") ||
+    path.startsWith("/guest") || path.startsWith("/shower") || path.startsWith("/laundry") || path.startsWith("/services") || /^\/\d{4}$/.test(path) ||
     path.startsWith("/api/oauth") || path.startsWith("/oauth") || path.startsWith("/kiosk")
   ) {
     const ip = clientIpFromHeaders(request.headers);

@@ -121,7 +121,7 @@ export function ServicesDashboard({ initial }: { initial: Overview }) {
                 key={`s-${s.id}`}
                 icon={ShowerHead}
                 name={s.name}
-                meta={[s.code, s.location, `${s.pricePerMinute.toFixed(2)} DKK/min`]}
+                meta={[s.code, s.location, `${s.pricePerMinute.toFixed(2)} DKK/min${s.serviceFee > 0 ? ` + ${s.serviceFee.toFixed(2)} DKK gebyr` : ""}`]}
                 enabled={s.enabled}
                 online={s.online}
                 active={s.active}
@@ -250,6 +250,7 @@ function pickShower(s: Shower) {
     id: s.id,
     name: s.name,
     pricePerMinute: s.pricePerMinute,
+    serviceFee: s.serviceFee,
     minMinutes: s.minMinutes,
     maxMinutes: s.maxMinutes,
     online: s.online,

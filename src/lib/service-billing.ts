@@ -23,6 +23,12 @@ export interface DeskStartInput {
   note?: string;
 }
 
+/** What a shower costs: the minutes plus the fee, once. Extra minutes bought
+ *  on the way are minutes only. */
+export function showerPrice(s: { pricePerMinute: number; serviceFee: number }, minutes: number): number {
+  return Math.round((s.serviceFee + minutes * s.pricePerMinute) * 100) / 100;
+}
+
 /** How service credit was added at the desk. */
 export type CreditSource = DeskPayMethod | "COMPENSATION";
 

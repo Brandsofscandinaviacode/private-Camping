@@ -14,7 +14,7 @@ import {
   DialogTrigger,
 } from "@/components/ui/dialog";
 import { adminStartService, getStaysForServiceCharge } from "@/lib/service-actions";
-import { PAY_METHOD_LABELS, type DeskStartMethod } from "@/lib/service-billing";
+import { showerPrice, PAY_METHOD_LABELS, type DeskStartMethod } from "@/lib/service-billing";
 
 type Stay = Awaited<ReturnType<typeof getStaysForServiceCharge>>[number];
 
@@ -33,6 +33,7 @@ export type StartTarget =
       id: number;
       name: string;
       pricePerMinute: number;
+      serviceFee: number;
       minMinutes: number;
       maxMinutes: number;
       online: boolean | null;
@@ -56,7 +57,7 @@ function defaults(t: StartTarget) {
     };
   }
   const mins = Math.min(t.maxMinutes, Math.max(t.minMinutes, 10));
-  return { programId: null, minutes: String(mins), price: (mins * t.pricePerMinute).toFixed(2) };
+  return { programId: null, minutes: String(mins), price: showerPrice(t, mins).toFixed(2) };
 }
 
 /**
@@ -113,7 +114,7 @@ export function ServiceStartDialog({ target, onStarted }: { target: StartTarget;
     setMinutes(v);
     if (target.kind === "SHOWER" && !priceTouched) {
       const n = parseInt(v, 10);
-      if (n > 0) setPrice((n * target.pricePerMinute).toFixed(2));
+      if (n > 0) setPrice(showerPrice(target, n).toFixed(2));
     }
   }
 

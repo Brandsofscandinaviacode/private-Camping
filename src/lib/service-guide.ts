@@ -1,18 +1,22 @@
 // The printable guest guide for one washer, dryer or shower: a one-page A4 Word file with
-// QR code, prices and three steps, in Danish with English and German below.
+// QR code, prices and three steps, with Danish, English and German side by side.
 // Browser-only (draws its icons on a canvas) — import it on click, the Word
 // library is large.
 
 import {
-  AlignmentType, BorderStyle, Document, ExternalHyperlink, HeadingLevel, HeightRule, ImageRun, Packer,
+  AlignmentType, BorderStyle, Document, ExternalHyperlink, HeadingLevel, ImageRun, Packer,
   Paragraph, ShadingType, Table, TableCell, TableLayoutType, TableRow, TextRun, VerticalAlign, WidthType,
 } from "docx";
 import QRCode from "qrcode";
+import { showerPrice } from "./service-billing";
 
 interface GuideBase {
   name: string;
   location: string | null;
+  /** What the QR code opens — by id, so it keeps working if the code changes. */
   url: string;
+  /** Short address to type by hand, e.g. https://x.dk/2001; null without a code. */
+  shortUrl: string | null;
   /** Off: guests can't pay on the phone, the desk starts it for them. */
   cardPayment: boolean;
   campName: string;
@@ -31,146 +35,153 @@ export interface LaundryGuideData extends GuideBase {
 export interface ShowerGuideData extends GuideBase {
   kind: "SHOWER";
   pricePerMinute: number;
+  serviceFee: number;
   minMinutes: number;
   maxMinutes: number;
 }
 export type ServiceGuideData = LaundryGuideData | ShowerGuideData;
 
-interface Tri { da: string; en: string; de: string }
+const LANGS = ["da", "en", "de"] as const;
+type Lang = (typeof LANGS)[number];
+interface Block { heading: string; body: string }
+type ByLang<T> = Record<Lang, T>;
 interface GuideText {
-  title: Tri;
-  steps: Array<{ heading: string; body: string; en: string; de: string }>;
-  tip: Tri;
+  title: ByLang<string>;
+  steps: Array<ByLang<Block>>;
+  tip: ByLang<Block>;
 }
 
 const dkk = (n: number) => `${Number.isInteger(n) ? n : n.toFixed(2).replace(".", ",")} DKK`;
+const block = (da: [string, string], en: [string, string], de: [string, string]): ByLang<Block> => ({
+  da: { heading: da[0], body: da[1] },
+  en: { heading: en[0], body: en[1] },
+  de: { heading: de[0], body: de[1] },
+});
 
-const SCAN = {
-  heading: "Scan QR-koden",
-  body: "Brug kameraet på din telefon, eller gå til adressen:",
-  en: "Scan the QR code with your phone, or go to the address.",
-  de: "QR-Code mit dem Handy scannen oder die Adresse aufrufen.",
-};
+const SCAN = block(
+  ["Scan QR-koden", "Brug telefonens kamera, eller skriv adressen."],
+  ["Scan the QR code", "Use your phone camera, or type the address."],
+  ["QR-Code scannen", "Mit der Handykamera, oder Adresse eingeben."],
+);
+const PAY_AT_DESK = block(
+  ["Betal i receptionen", "Så starter vi for dig."],
+  ["Pay at reception", "We will start it for you."],
+  ["An der Rezeption bezahlen", "Wir starten für Sie."],
+);
 
 // The water starts by itself 10 seconds after the payment (SHOWER_WARMUP_MS),
 // whether or not the guest is back on the page.
 function showerText(m: ShowerGuideData): GuideText {
-  const range = `${m.minMinutes}–${m.maxMinutes}`;
+  const range = m.minMinutes === m.maxMinutes ? `${m.minMinutes}` : `${m.minMinutes}–${m.maxMinutes}`;
   return {
-    title: { da: "Sådan bader du", en: "How to use the shower", de: "So benutzen Sie die Dusche" },
+    title: { da: "Sådan bader du", en: "How to shower", de: "So duschen Sie" },
     steps: m.cardPayment
       ? [
           SCAN,
-          {
-            heading: "Vælg minutter og betal",
-            body: `Betal på telefonen. Du kan vælge ${range} minutter.`,
-            en: `Choose ${range} minutes and pay on your phone.`,
-            de: `${range} Minuten wählen und am Handy bezahlen.`,
-          },
-          {
-            heading: "Gå i bad",
-            body: "Vandet starter selv ca. 10 sekunder efter betalingen. Vær klar, før du betaler.",
-            en: "The water starts by itself about 10 seconds after payment. Be ready before you pay.",
-            de: "Das Wasser startet etwa 10 Sekunden nach der Zahlung von selbst. Machen Sie sich vorher bereit.",
-          },
+          block(
+            ["Vælg minutter og betal", `${range} minutter. Vær klar, før du betaler.`],
+            ["Choose minutes and pay", `${range} minutes. Be ready before you pay.`],
+            ["Minuten wählen und bezahlen", `${range} Minuten. Machen Sie sich vorher bereit.`],
+          ),
+          block(
+            ["Gå i bad", "Vandet starter selv ca. 10 sekunder efter betalingen."],
+            ["Take your shower", "The water starts by itself about 10 seconds after payment."],
+            ["Duschen", "Das Wasser startet etwa 10 Sekunden nach der Zahlung."],
+          ),
         ]
       : [
           SCAN,
-          {
-            heading: "Betal i receptionen",
-            body: "Så starter vi badet for dig.",
-            en: "Pay at reception – we will start the shower for you.",
-            de: "An der Rezeption bezahlen – wir starten die Dusche für Sie.",
-          },
-          {
-            heading: "Gå i bad",
-            body: "Vandet slukker, når tiden er gået.",
-            en: "The water turns off when the time is up.",
-            de: "Das Wasser schaltet sich nach Ablauf der Zeit aus.",
-          },
+          PAY_AT_DESK,
+          block(
+            ["Gå i bad", "Vandet slukker, når tiden er gået."],
+            ["Take your shower", "The water turns off when the time is up."],
+            ["Duschen", "Das Wasser geht aus, wenn die Zeit um ist."],
+          ),
         ],
     tip: m.cardPayment
-      ? {
-          da: "Du kan holde pause i op til 5 minutter og købe mere tid på siden.",
-          en: "You can pause for up to 5 minutes and buy more time on the page.",
-          de: "Auf der Seite können Sie bis zu 5 Minuten pausieren und mehr Zeit kaufen.",
-        }
-      : {
-          da: "Tiden starter, når vi tænder for badet.",
-          en: "The time starts when we turn on the shower.",
-          de: "Die Zeit startet, sobald wir die Dusche einschalten.",
-        },
+      ? block(
+          ["Husk", "Du kan holde pause i op til 5 minutter og købe mere tid på siden."],
+          ["Remember", "You can pause for up to 5 minutes and buy more time on the page."],
+          ["Hinweis", "Auf der Seite können Sie bis zu 5 Minuten pausieren und Zeit nachkaufen."],
+        )
+      : block(
+          ["Husk", "Tiden starter, når vi tænder for badet."],
+          ["Remember", "The time starts when we turn on the shower."],
+          ["Hinweis", "Die Zeit startet, sobald wir die Dusche einschalten."],
+        ),
   };
 }
 
 /** What the guide says — follows how the guest page and the relay behave. */
-export function guideText(m: ServiceGuideData): GuideText {
+function guideText(m: ServiceGuideData): GuideText {
   if (m.kind === "SHOWER") return showerText(m);
   const dryer = m.kind === "DRYER";
   const metered = m.billingMode === "METERED";
   const hasPrograms = !metered && m.programs.length > 0;
-  const da = dryer ? "tørretumbleren" : "vaskemaskinen";
-  const en = dryer ? "dryer" : "washing machine";
-  const de = dryer ? "der Trockner" : "die Waschmaschine";
+  // A washer's programs are the ones on its own panel; a dryer's are usually
+  // just hours, so there the guest picks freely on the machine.
+  const same = hasPrograms && !dryer;
+  const reserved = dkk(m.maxReservationDKK);
 
   const pay = !m.cardPayment
-    ? {
-        heading: "Betal i receptionen",
-        body: `Så starter vi ${da} for dig.`,
-        en: `Pay at reception – we will start the ${en} for you.`,
-        de: `An der Rezeption bezahlen – wir schalten ${dryer ? "den Trockner" : "die Waschmaschine"} für Sie ein.`,
-      }
+    ? PAY_AT_DESK
     : metered
-      ? {
-          heading: "Betal på telefonen",
-          body: `Der reserveres ${dkk(m.maxReservationDKK)}. Du betaler kun for den tid, du bruger.`,
-          en: `Pay on your phone. ${dkk(m.maxReservationDKK)} is reserved – you only pay for the time you use.`,
-          de: `Am Handy bezahlen. ${dkk(m.maxReservationDKK)} werden reserviert – Sie zahlen nur die genutzte Zeit.`,
-        }
-      : {
-          heading: hasPrograms ? "Vælg program og betal" : "Betal på telefonen",
-          body: "Tiden starter, når du har betalt.",
-          en: `${hasPrograms ? "Choose a program and pay" : "Pay"} on your phone. The time starts after payment.`,
-          de: `${hasPrograms ? "Programm wählen und am Handy bezahlen" : "Am Handy bezahlen"}. Die Zeit startet nach der Zahlung.`,
-        };
-  const start = {
-    heading: `Start ${da}`,
-    body: `Når ${dryer ? "tumbleren" : "maskinen"} tænder: Vælg ${hasPrograms ? "det samme program" : "program"} på ${dryer ? "tumbleren" : "maskinen"}, og tryk start.`,
-    en: `When the ${en} turns on, select ${hasPrograms ? "the same" : "a"} program on it and press start.`,
-    de: `Sobald ${de} angeht, ${hasPrograms ? "dasselbe" : "ein"} Programm wählen und Start drücken.`,
-  };
+      ? block(
+          ["Betal på telefonen", `Der reserveres ${reserved}. Du betaler kun for den tid, du bruger.`],
+          ["Pay on your phone", `${reserved} is reserved. You only pay for the time you use.`],
+          ["Am Handy bezahlen", `${reserved} werden reserviert. Sie zahlen nur die genutzte Zeit.`],
+        )
+      : hasPrograms
+        ? block(
+            ["Vælg program og betal", "Tiden starter, når du har betalt."],
+            ["Choose program and pay", "The time starts after payment."],
+            ["Programm wählen und bezahlen", "Die Zeit startet nach der Zahlung."],
+          )
+        : block(
+            ["Betal på telefonen", "Tiden starter, når du har betalt."],
+            ["Pay on your phone", "The time starts after payment."],
+            ["Am Handy bezahlen", "Die Zeit startet nach der Zahlung."],
+          );
+  const start = block(
+    [dryer ? "Start tumbleren" : "Start maskinen", `Når den tænder: Vælg ${same ? "det samme program" : "program"}, og tryk start.`],
+    [dryer ? "Start the dryer" : "Start the machine", `When it turns on: Select ${same ? "the same program" : "a program"} and press start.`],
+    [dryer ? "Trockner starten" : "Maschine starten", `Sobald ${dryer ? "er" : "sie"} angeht: ${same ? "Dasselbe Programm" : "Programm"} wählen und Start drücken.`],
+  );
 
   return {
     title: dryer
-      ? { da: "Sådan tørrer du", en: "How to use the dryer", de: "So benutzen Sie den Trockner" }
-      : { da: "Sådan vasker du", en: "How to use the washing machine", de: "So benutzen Sie die Waschmaschine" },
+      ? { da: "Sådan tørrer du", en: "How to dry", de: "So trocknen Sie" }
+      : { da: "Sådan vasker du", en: "How to wash", de: "So waschen Sie" },
     steps: [SCAN, pay, start],
     tip: metered
-      ? {
-          da: "Tryk start inden 10 minutter – ellers slukker maskinen igen.",
-          en: "Press start within 10 minutes, or the machine turns off again.",
-          de: "Innerhalb von 10 Minuten starten, sonst schaltet sich die Maschine wieder aus.",
-        }
-      : {
-          da: `Fyld ${dryer ? "tumbleren" : "maskinen"}, før du betaler. Den slukker, når tiden er gået.`,
-          en: "Load the machine before you pay. It turns off when the time is up.",
-          de: "Vor dem Bezahlen befüllen. Die Maschine schaltet sich nach Ablauf der Zeit aus.",
-        },
+      ? block(
+          ["Husk", "Tryk start inden 10 minutter, ellers slukker den igen."],
+          ["Remember", "Press start within 10 minutes, or it turns off again."],
+          ["Hinweis", "Innerhalb von 10 Minuten starten, sonst geht das Gerät wieder aus."],
+        )
+      : block(
+          ["Husk", `Fyld ${dryer ? "tumbleren" : "maskinen"}, før du betaler. Den slukker, når tiden er gået.`],
+          ["Remember", "Load it before you pay. It turns off when the time is up."],
+          ["Hinweis", "Vor dem Bezahlen befüllen. Das Gerät geht aus, wenn die Zeit um ist."],
+        ),
   };
 }
 
+const PRICE = "Pris / Price / Preis";
+
 /** The price lines under step 2: what it is, how long, what it costs. */
-export function guidePrices(m: ServiceGuideData): Array<[string, string, string]> {
+function guidePrices(m: ServiceGuideData): Array<[string, string, string]> {
   if (m.kind === "SHOWER") {
     const example = Math.min(m.maxMinutes, Math.max(m.minMinutes, 10));
     return [
-      ["Pris / Price / Preis", "pr. min", dkk(m.pricePerMinute)],
-      ["Eksempel / Example / Beispiel", `${example} min`, dkk(Math.round(example * m.pricePerMinute * 100) / 100)],
+      [PRICE, "/ min", dkk(m.pricePerMinute)],
+      ...(m.serviceFee > 0 ? [["Servicegebyr / Service fee / Servicegebühr", "", `+ ${dkk(m.serviceFee)}`] as [string, string, string]] : []),
+      ["Eksempel / Example / Beispiel", `${example} min`, dkk(showerPrice(m, example))],
     ];
   }
-  if (m.billingMode === "METERED") return [["Pris / Price / Preis", "pr. minut", dkk(m.pricePerMinute)]];
+  if (m.billingMode === "METERED") return [[PRICE, "/ min", dkk(m.pricePerMinute)]];
   if (m.programs.length > 0) return m.programs.map((p) => [p.name, `${p.durationMinutes} min`, dkk(p.pricePerUse)]);
-  return [["Pris / Price / Preis", `${m.durationMinutes} min`, dkk(m.pricePerUse)]];
+  return [[PRICE, `${m.durationMinutes} min`, dkk(m.pricePerUse)]];
 }
 
 // Lucide icons (ISC licence), as drawn in the app.
@@ -207,12 +218,15 @@ const MUTED = "4B5563";
 const CARD = "F6F3EF";
 const WHITE = "FFFFFF";
 
-// Twips (1/1440 inch): A4 with 1.5 cm margins.
+// Twips (1/1440 inch): A4 with 1.5 cm margins, a number and three equal
+// language columns that line up all the way down.
 const MARGIN = 850;
 const WIDTH = 11906 - 2 * MARGIN;
-const NUMBER_W = 1500;
-const VISUAL_W = 3000;
-const TEXT_W = WIDTH - NUMBER_W - VISUAL_W;
+const COL = 3050;
+const NUMBER_W = WIDTH - 3 * COL;
+const PAD = 170;
+const LANG_TAG = { da: "da-DK", en: "en-GB", de: "de-DE" } as const;
+const LANG_NAME = { da: "Dansk", en: "English", de: "Deutsch" } as const;
 
 const none = { style: BorderStyle.NONE, size: 0, color: "auto" };
 const noBorders = { top: none, bottom: none, left: none, right: none };
@@ -222,20 +236,16 @@ const tableDefaults = {
 };
 const fill = (color: string) => ({ type: ShadingType.CLEAR, color: "auto", fill: color });
 /** Sizes in points; Word counts in half points. */
-const text = (t: string, pt: number, o: { bold?: boolean; color?: string } = {}) =>
-  new TextRun({ text: t, size: pt * 2, bold: o.bold, color: o.color ?? INK });
+const text = (t: string, pt: number, o: { bold?: boolean; color?: string; lang?: Lang } = {}) =>
+  new TextRun({ text: t, size: pt * 2, bold: o.bold, color: o.color ?? INK, language: { value: LANG_TAG[o.lang ?? "da"] } });
 const line = (children: ConstructorParameters<typeof Paragraph>[0] & object) =>
   new Paragraph({ spacing: { before: 0, after: 0 }, ...children });
 const image = (data: Uint8Array, px: number, alt: string) =>
   new ImageRun({ type: "png", data, transformation: { width: px, height: px }, altText: { name: alt, title: alt, description: alt } });
 const gap = (pt: number) => line({ spacing: { before: 0, after: 0, line: pt * 20, lineRule: "exact" }, children: [] });
 
-function translation(code: string, t: string, color: string) {
-  return line({ spacing: { before: 50, after: 0 }, children: [text(`${code}  `, 11, { bold: true, color }), text(t, 11, { color: MUTED })] });
-}
-
 function priceTable(rows: Array<[string, string, string]>, width: number, compact: boolean) {
-  const pad = compact ? 25 : 60;
+  const pad = compact ? 20 : 70;
   const cols = [width - 1500 - 1700, 1500, 1700];
   const rule = { style: BorderStyle.SINGLE, size: 4, color: "D6CFC6" };
   return new Table({
@@ -260,121 +270,102 @@ function priceTable(rows: Array<[string, string, string]>, width: number, compac
 
 async function buildServiceGuide(m: ServiceGuideData): Promise<Blob> {
   const { color: BRAND, icon: machineIcon, label } = LOOK[m.kind];
-  const [qr, phone, card, machineWhite, machineBrand] = await Promise.all([
+  const [qr, phone, card, machineWhite] = await Promise.all([
     QRCode.toDataURL(m.url, { width: 900, margin: 1, errorCorrectionLevel: "M" }).then(pngBytes),
     iconPng(ICONS.phone, WHITE),
     iconPng(ICONS.card, WHITE),
     iconPng(machineIcon, WHITE),
-    iconPng(machineIcon, BRAND),
   ]);
   const t = guideText(m);
   const prices = guidePrices(m);
   // A long price list: tighten the rest so the guide stays on one page.
   const compact = prices.length > 4;
-  const space = compact ? 7 : 12;
+  const space = compact ? 6 : 12;
+  const padY = compact ? 90 : 180;
 
-  const header = new Table({
+  const table = (rows: TableRow[]) => new Table({
     ...tableDefaults,
     width: { size: WIDTH, type: WidthType.DXA },
-    columnWidths: [WIDTH - 2400, 2400],
-    rows: [new TableRow({
+    columnWidths: [NUMBER_W, COL, COL, COL],
+    rows,
+  });
+  const cell = (children: Array<Paragraph | Table>, o: { bg: string; span?: number; top?: number; bottom?: number; left?: number; center?: boolean }) =>
+    new TableCell({
+      width: { size: (o.span ?? 1) * COL, type: WidthType.DXA },
+      columnSpan: o.span,
+      shading: fill(o.bg),
+      margins: { top: o.top ?? padY, bottom: o.bottom ?? padY, left: o.left ?? PAD, right: PAD / 2 },
+      verticalAlign: o.center ? VerticalAlign.CENTER : VerticalAlign.TOP,
+      children,
+    });
+  const numberCell = (children: Paragraph[], bg: string, rowSpan = 1) => new TableCell({
+    width: { size: NUMBER_W, type: WidthType.DXA },
+    rowSpan,
+    shading: fill(bg),
+    verticalAlign: VerticalAlign.CENTER,
+    children,
+  });
+  const centered = (child: ImageRun | TextRun) => line({ alignment: AlignmentType.CENTER, children: [child] });
+  const columns = (texts: ByLang<Block>, bg: string, bottom?: number) => LANGS.map((lang) => cell([
+    line({ heading: HeadingLevel.HEADING_2, children: [text(texts[lang].heading, compact ? 14 : 15, { bold: true, lang })] }),
+    line({ spacing: { before: 50, after: 0 }, children: [text(texts[lang].body, compact ? 12 : 13, { lang })] }),
+  ], { bg, bottom }));
+
+  const where = [m.campName, m.location !== m.name && m.location].filter(Boolean).join("  ·  ");
+  const header = table([
+    new TableRow({
       cantSplit: true,
       children: [
         new TableCell({
-          width: { size: WIDTH - 2400, type: WidthType.DXA },
+          width: { size: NUMBER_W + 2 * COL, type: WidthType.DXA },
+          columnSpan: 3,
           shading: fill(BRAND),
-          margins: { top: compact ? 140 : 260, bottom: compact ? 140 : 260, left: 400, right: 100 },
+          margins: { top: compact ? 120 : 200, bottom: compact ? 60 : 120, left: 300, right: 100 },
           verticalAlign: VerticalAlign.CENTER,
           children: [
-            line({ children: [text([m.name, m.location !== m.name && m.location].filter(Boolean).join("  ·  "), 16, { bold: true, color: WHITE })] }),
-            line({ heading: HeadingLevel.HEADING_1, children: [text(t.title.da, 40, { bold: true, color: WHITE })] }),
-            line({ children: [text(t.title.en, 13, { color: WHITE })] }),
-            line({ children: [text(t.title.de, 13, { color: WHITE })] }),
+            line({ children: [text(where, 13, { color: WHITE })] }),
+            line({ heading: HeadingLevel.HEADING_1, children: [text(m.name, m.name.length > 18 ? 24 : 34, { bold: true, color: WHITE })] }),
           ],
         }),
-        new TableCell({
-          width: { size: 2400, type: WidthType.DXA },
-          shading: fill(BRAND),
-          verticalAlign: VerticalAlign.CENTER,
-          children: [line({ alignment: AlignmentType.CENTER, children: [image(machineWhite, 110, label)] })],
-        }),
+        cell([centered(image(machineWhite, compact ? 62 : 78, label))], { bg: BRAND, center: true, top: compact ? 100 : 180, bottom: 60 }),
       ],
-    })],
-  });
+    }),
+    new TableRow({
+      cantSplit: true,
+      children: [
+        numberCell([line({ children: [] })], BRAND),
+        ...LANGS.map((lang) => cell([
+          line({ children: [text(LANG_NAME[lang], 12, { color: WHITE, lang })] }),
+          line({ children: [text(t.title[lang], 16, { bold: true, color: WHITE, lang })] }),
+        ], { bg: BRAND, top: 40, bottom: compact ? 110 : 170 })),
+      ],
+    }),
+  ]);
 
-  const step = (i: number, icon: Uint8Array, extra: Array<Paragraph | Table>, visual: Paragraph | null) => {
-    const s = t.steps[i];
-    const textWidth = visual ? TEXT_W : TEXT_W + VISUAL_W;
-    return new Table({
-      ...tableDefaults,
-      width: { size: WIDTH, type: WidthType.DXA },
-      columnWidths: visual ? [NUMBER_W, TEXT_W, VISUAL_W] : [NUMBER_W, textWidth],
-      rows: [new TableRow({
-        cantSplit: true,
-        height: { value: compact ? 1800 : 2500, rule: HeightRule.ATLEAST },
-        children: [
-          new TableCell({
-            width: { size: NUMBER_W, type: WidthType.DXA },
-            shading: fill(BRAND),
-            verticalAlign: VerticalAlign.CENTER,
-            children: [
-              line({ alignment: AlignmentType.CENTER, children: [text(String(i + 1), 44, { bold: true, color: WHITE })] }),
-              line({ alignment: AlignmentType.CENTER, children: [image(icon, 40, "")] }),
-            ],
-          }),
-          new TableCell({
-            width: { size: textWidth, type: WidthType.DXA },
-            shading: fill(CARD),
-            margins: { top: compact ? 110 : 180, bottom: compact ? 110 : 180, left: 340, right: 240 },
-            verticalAlign: VerticalAlign.CENTER,
-            children: [
-              line({ heading: HeadingLevel.HEADING_2, children: [text(s.heading, 24, { bold: true })] }),
-              line({ spacing: { before: 40, after: 0 }, children: [text(s.body, 14)] }),
-              ...extra,
-              translation("EN", s.en, BRAND),
-              translation("DE", s.de, BRAND),
-            ],
-          }),
-          ...(visual ? [new TableCell({
-            width: { size: VISUAL_W, type: WidthType.DXA },
-            shading: fill(CARD),
-            margins: { top: 140, bottom: 140, left: 0, right: 200 },
-            verticalAlign: VerticalAlign.CENTER,
-            children: [visual],
-          })] : []),
-        ],
-      })],
-    });
-  };
+  const step = (i: number, icon: Uint8Array, extra?: TableCell[]) => table([
+    new TableRow({
+      cantSplit: true,
+      children: [
+        numberCell([centered(text(String(i + 1), 34, { bold: true, color: WHITE })), centered(image(icon, 30, ""))], BRAND, extra ? 2 : 1),
+        ...columns(t.steps[i], CARD, extra ? (compact ? 60 : 120) : undefined),
+      ],
+    }),
+    ...(extra ? [new TableRow({ cantSplit: true, children: extra })] : []),
+  ]);
 
   // Guests type this by hand: shrink a long address rather than break it.
-  const shown = m.url.replace(/^https?:\/\//, "");
-  const addressPt = Math.max(9, Math.min(13, Math.floor((TEXT_W - 580) / 20 / (0.55 * shown.length) * 2) / 2));
-  const address = line({
-    spacing: { before: 60, after: 60 },
-    children: [new ExternalHyperlink({ link: m.url, children: [text(shown, addressPt, { bold: true, color: BRAND })] })],
-  });
-  const centered = (img: ImageRun) => line({ alignment: AlignmentType.CENTER, children: [img] });
+  const link = m.shortUrl ?? m.url;
+  const shown = link.replace(/^https?:\/\//, "");
+  const addressPt = Math.max(9, Math.min(20, Math.floor((2 * COL - 1.5 * PAD) / 20 / (0.57 * shown.length) * 2) / 2));
+  const qrRow = [
+    cell([centered(image(qr, compact ? 130 : 180, `QR-kode til ${m.url}`))], { bg: CARD, top: 0, center: true }),
+    cell([line({
+      children: [new ExternalHyperlink({ link, children: [text(shown, addressPt, { bold: true, color: BRAND })] })],
+    })], { bg: CARD, span: 2, top: 0, center: true }),
+  ];
+  const priceRow = [cell([priceTable(prices, 3 * COL - 2 * PAD, compact), gap(1)], { bg: CARD, span: 3, top: 20, bottom: 60 })];
 
-  const tip = new Table({
-    ...tableDefaults,
-    width: { size: WIDTH, type: WidthType.DXA },
-    columnWidths: [WIDTH],
-    rows: [new TableRow({
-      cantSplit: true,
-      children: [new TableCell({
-        width: { size: WIDTH, type: WidthType.DXA },
-        shading: fill("FFF1D6"),
-        margins: { top: 160, bottom: 160, left: 340, right: 240 },
-        children: [
-          line({ children: [text("Husk: ", 14, { bold: true }), text(t.tip.da, 14)] }),
-          translation("EN", t.tip.en, BRAND),
-          translation("DE", t.tip.de, BRAND),
-        ],
-      })],
-    })],
-  });
-
+  const TIP = "FFF1D6";
   const doc = new Document({
     title: `${t.title.da} – ${m.name}`,
     creator: m.campName || "CampSense",
@@ -390,14 +381,14 @@ async function buildServiceGuide(m: ServiceGuideData): Promise<Blob> {
       children: [
         header,
         gap(space),
-        step(0, phone, [address], centered(image(qr, 172, `QR-kode til ${m.url}`))),
+        step(0, phone, qrRow),
         gap(space),
-        step(1, card, [gap(6), priceTable(prices, TEXT_W + VISUAL_W - 580, compact)], null),
+        step(1, card, priceRow),
         gap(space),
-        step(2, machineWhite, [], centered(image(machineBrand, 120, label))),
+        step(2, machineWhite),
         gap(space),
-        tip,
-        line({ alignment: AlignmentType.CENTER, spacing: { before: 160, after: 0 }, children: [text(m.campName, 11, { bold: true, color: MUTED })] }),
+        table([new TableRow({ cantSplit: true, children: [numberCell([centered(text("!", 34, { bold: true, color: BRAND }))], TIP), ...columns(t.tip, TIP)] })]),
+        gap(1),
       ],
     }],
   });

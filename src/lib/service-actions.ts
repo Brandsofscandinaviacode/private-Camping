@@ -198,6 +198,7 @@ export async function getServicesOverview() {
         code: s.code,
         location: s.location,
         pricePerMinute: s.pricePerMinute,
+        serviceFee: s.serviceFee,
         minMinutes: s.minMinutes,
         maxMinutes: s.maxMinutes,
         enabled: s.enabled,

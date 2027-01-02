@@ -70,6 +70,7 @@ export const showerSchema = z.object({
   mqttPrefix: z.string().max(200).optional().nullable(),
   mqttComponent: z.string().max(100).optional().nullable(),
   pricePerMinute: z.number().min(0).optional(),
+  serviceFee: z.number().min(0).optional(),
   minMinutes: z.number().int().min(1).max(60).optional(),
   maxMinutes: z.number().int().min(1).max(120).optional(),
   enabled: z.boolean().optional(),

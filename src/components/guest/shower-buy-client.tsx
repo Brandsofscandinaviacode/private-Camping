@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { createShowerPayment, getPublicShower } from "@/lib/actions";
 import { type Locale, detectLocale, getTranslations } from "@/lib/guest-translations";
+import { showerPrice } from "@/lib/service-billing";
 import { BusyWait } from "./busy-wait";
 import { LanguagePicker } from "./language-picker";
 
@@ -15,6 +16,7 @@ interface Shower {
   name: string;
   location: string | null;
   pricePerMinute: number;
+  serviceFee: number;
   minMinutes: number;
   maxMinutes: number;
   available: boolean;
@@ -50,7 +52,7 @@ export function ShowerBuyClient({ shower: initialShower, guestToken }: { shower:
     return () => { clearInterval(interval); document.removeEventListener("visibilitychange", onVisible); };
   }, [refresh, loading]);
 
-  const price = +(minutes * shower.pricePerMinute).toFixed(2);
+  const price = showerPrice(shower, minutes);
   // A stay's guest is charged on credit/balance/bill; a QR guest can only pay
   // by card — without card payments they pay at the desk.
   const payAtDesk = !shower.cardPayment && !guestToken;
@@ -134,6 +136,7 @@ export function ShowerBuyClient({ shower: initialShower, guestToken }: { shower:
             <div>
               <p className="text-sm text-muted-foreground text-center">
                 {shower.pricePerMinute.toFixed(2)} {tx.pricePerMinute}
+                {shower.serviceFee > 0 && ` + ${shower.serviceFee.toFixed(2)} DKK ${tx.serviceFee}`}
               </p>
               <p className="text-xs text-muted-foreground/70 text-center mt-1">
                 {shower.minMinutes}–{shower.maxMinutes} {tx.minRange}
@@ -198,9 +201,9 @@ export function ShowerBuyClient({ shower: initialShower, guestToken }: { shower:
                   {shower.cardPayment && !guestToken ? tx.creatingPayment : tx.turningOn}
                 </>
               ) : shower.cardPayment && !guestToken ? (
-                tx.payAndStartShower.replace("{amount}", price.toFixed(0))
+                tx.payAndStartShower.replace("{amount}", (Number.isInteger(price) ? price : price.toFixed(2)).toString())
               ) : (
-                tx.startWithAmount.replace("{amount}", price.toFixed(0))
+                tx.startWithAmount.replace("{amount}", (Number.isInteger(price) ? price : price.toFixed(2)).toString())
               )}
             </Button>
 

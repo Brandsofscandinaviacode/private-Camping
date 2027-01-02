@@ -13,7 +13,9 @@ import {
   updateShower,
   deleteShower,
   getShowers,
+  resolveServiceCode,
 } from "@/lib/actions";
+import { showerPrice } from "@/lib/service-billing";
 
 interface Shower {
   id: number;
@@ -23,6 +25,7 @@ interface Shower {
   mqttPrefix: string | null;
   mqttComponent: string | null;
   pricePerMinute: number;
+  serviceFee: number;
   minMinutes: number;
   maxMinutes: number;
   enabled: boolean;
@@ -69,6 +72,7 @@ function ShowerRow({ shower, baseUrl, cardPayment, campName }: { shower: Shower 
     mqttPrefix: shower.mqttPrefix ?? "",
     mqttComponent: shower.mqttComponent ?? "",
     pricePerMinute: String(shower.pricePerMinute),
+    serviceFee: String(shower.serviceFee),
     minMinutes: String(shower.minMinutes),
     maxMinutes: String(shower.maxMinutes),
     enabled: shower.enabled,
@@ -109,12 +113,16 @@ function ShowerRow({ shower, baseUrl, cardPayment, campName }: { shower: Shower 
       const [showers, { downloadServiceGuide }] = await Promise.all([getShowers(), import("@/lib/service-guide")]);
       const s = showers.find((x) => x.id === shower.id);
       if (!s) { toast.error("Badet findes ikke længere"); return; }
+      const shortUrl = s.code && (await resolveServiceCode(s.code))?.type === "shower" ? `${new URL(qrUrl).origin}/${s.code}` : null;
+      if (!shortUrl) toast.info("Giv badet en 4-cifret kode, så får guiden en kort adresse");
       await downloadServiceGuide({
         kind: "SHOWER",
         name: s.name,
         location: s.location,
         url: qrUrl,
+        shortUrl,
         pricePerMinute: s.pricePerMinute,
+        serviceFee: s.serviceFee,
         minMinutes: s.minMinutes,
         maxMinutes: s.maxMinutes,
         cardPayment,
@@ -152,6 +160,7 @@ function ShowerRow({ shower, baseUrl, cardPayment, campName }: { shower: Shower 
           mqttPrefix: values.source === "MQTT" ? values.mqttPrefix.trim() || null : null,
           mqttComponent: values.source === "MQTT" ? values.mqttComponent.trim() || null : null,
           pricePerMinute: parseFloat(values.pricePerMinute) || 0,
+          serviceFee: parseFloat(values.serviceFee) || 0,
           minMinutes: parseInt(values.minMinutes, 10) || 2,
           maxMinutes: parseInt(values.maxMinutes, 10) || 30,
           enabled: values.enabled,
@@ -237,7 +246,7 @@ function ShowerRow({ shower, baseUrl, cardPayment, campName }: { shower: Shower 
           </div>
         </div>
       )}
-      <div className="grid grid-cols-3 gap-3">
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
         <div>
           <Label className="text-xs text-muted-foreground">Pris pr. min (DKK)</Label>
           <Input
@@ -245,6 +254,17 @@ function ShowerRow({ shower, baseUrl, cardPayment, campName }: { shower: Shower 
             step="0.25"
             value={values.pricePerMinute}
             onChange={(e) => setValues((v) => ({ ...v, pricePerMinute: e.target.value }))}
+            className="mt-1"
+          />
+        </div>
+        <div>
+          <Label className="text-xs text-muted-foreground">Servicegebyr pr. bad (DKK)</Label>
+          <Input
+            type="number"
+            min="0"
+            step="0.5"
+            value={values.serviceFee}
+            onChange={(e) => setValues((v) => ({ ...v, serviceFee: e.target.value }))}
             className="mt-1"
           />
         </div>
@@ -267,6 +287,12 @@ function ShowerRow({ shower, baseUrl, cardPayment, campName }: { shower: Shower 
           />
         </div>
       </div>
+      {parseFloat(values.serviceFee) > 0 && (
+        <p className="text-xs text-muted-foreground">
+          Gebyret lægges til én gang pr. bad, ikke når gæsten køber ekstra tid. Eksempel: {values.minMinutes} min koster{" "}
+          {showerPrice({ pricePerMinute: parseFloat(values.pricePerMinute) || 0, serviceFee: parseFloat(values.serviceFee) }, parseInt(values.minMinutes, 10) || 2).toFixed(2).replace(".", ",")} DKK.
+        </p>
+      )}
       <div className="grid grid-cols-2 gap-3">
         <div>
           <Label className="text-xs text-muted-foreground">4-cifret kode (1xxx)</Label>
@@ -335,6 +361,7 @@ export function ShowerSettings({ showers, baseUrl, cardPayment, campName }: Prop
   const [newMqttPrefix, setNewMqttPrefix] = useState("");
   const [newMqttComponent, setNewMqttComponent] = useState("switch:0");
   const [newPrice, setNewPrice] = useState("2");
+  const [newFee, setNewFee] = useState("0");
   const [newMin, setNewMin] = useState("2");
   const [newMax, setNewMax] = useState("30");
   const [newCode, setNewCode] = useState("");
@@ -361,6 +388,7 @@ export function ShowerSettings({ showers, baseUrl, cardPayment, campName }: Prop
           mqttPrefix: newSource === "MQTT" ? newMqttPrefix.trim() || null : null,
           mqttComponent: newSource === "MQTT" ? newMqttComponent.trim() || null : null,
           pricePerMinute: parseFloat(newPrice) || 2,
+          serviceFee: parseFloat(newFee) || 0,
           minMinutes: parseInt(newMin, 10) || 2,
           maxMinutes: parseInt(newMax, 10) || 30,
           code: newCode.trim() || null,
@@ -372,6 +400,7 @@ export function ShowerSettings({ showers, baseUrl, cardPayment, campName }: Prop
         setNewMqttPrefix("");
         setNewMqttComponent("switch:0");
         setNewPrice("2");
+        setNewFee("0");
         setNewMin("2");
         setNewMax("30");
         setNewCode("");
@@ -463,7 +492,7 @@ export function ShowerSettings({ showers, baseUrl, cardPayment, campName }: Prop
               </div>
             </div>
           )}
-          <div className="grid grid-cols-3 gap-3">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
             <div>
               <Label className="text-xs text-muted-foreground">Pris/min (DKK)</Label>
               <Input
@@ -471,6 +500,17 @@ export function ShowerSettings({ showers, baseUrl, cardPayment, campName }: Prop
                 step="0.25"
                 value={newPrice}
                 onChange={(e) => setNewPrice(e.target.value)}
+                className="mt-1"
+              />
+            </div>
+            <div>
+              <Label className="text-xs text-muted-foreground">Servicegebyr pr. bad (DKK)</Label>
+              <Input
+                type="number"
+                min="0"
+                step="0.5"
+                value={newFee}
+                onChange={(e) => setNewFee(e.target.value)}
                 className="mt-1"
               />
             </div>

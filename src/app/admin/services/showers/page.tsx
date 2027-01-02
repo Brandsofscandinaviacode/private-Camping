@@ -34,6 +34,7 @@ export default async function AdminShowersPage() {
             mqttPrefix: s.mqttPrefix,
             mqttComponent: s.mqttComponent,
             pricePerMinute: s.pricePerMinute,
+            serviceFee: s.serviceFee,
             minMinutes: s.minMinutes,
             maxMinutes: s.maxMinutes,
             enabled: s.enabled,

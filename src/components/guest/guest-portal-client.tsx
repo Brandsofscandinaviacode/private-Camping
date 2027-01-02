@@ -87,7 +87,7 @@ interface GuestPortalClientProps {
   siteMapUrl: string | null;
   laundryMachines: { id: number; name: string; kind: "WASHER" | "DRYER"; location: string | null; durationMinutes: number; pricePerUse: number; billingMode?: "FIXED" | "METERED"; pricePerMinute?: number; maxReservationDKK?: number; available: boolean; minutesLeft: number; endsAt: string | null; startedAt?: string | null; programs: { id: number; name: string; durationMinutes: number; pricePerUse: number }[] }[];
   laundryCredit: number;
-  showers: { id: number; name: string; location: string | null; pricePerMinute: number; minMinutes: number; maxMinutes: number; available: boolean; minutesLeft: number }[];
+  showers: { id: number; name: string; location: string | null; pricePerMinute: number; serviceFee: number; minMinutes: number; maxMinutes: number; available: boolean; minutesLeft: number }[];
   nextInvoiceDay: number | null; // 1-31 or null
   servicesOnAccount?: boolean;
   /** Completed stays: the settlement figures (same as the admin statement). */
@@ -1188,6 +1188,7 @@ function GuestServicesSection({
     choose: locale === "en" ? "Choose" : locale === "de" ? "Wählen" : "Vælg",
     perUse: locale === "en" ? "per use" : locale === "de" ? "pro Nutzung" : "pr. vask",
     perMinute: locale === "en" ? "per minute" : locale === "de" ? "pro Minute" : "pr. min",
+    serviceFee: locale === "en" ? "service fee" : locale === "de" ? "Servicegebühr" : "servicegebyr",
     items: locale === "en" ? "items" : locale === "de" ? "Stück" : "stk",
   };
   const creditLabel = locale === "en" ? "Credit" : locale === "de" ? "Guthaben" : "Kredit";
@@ -1275,7 +1276,7 @@ function GuestServicesSection({
                       {labels.inUse} · {s.minutesLeft} {labels.minutesLeft}
                     </span>
                   )}
-                  <span className="text-[11px] text-muted-foreground">{s.pricePerMinute.toFixed(2)} DKK {labels.perMinute}</span>
+                  <span className="text-[11px] text-muted-foreground">{s.pricePerMinute.toFixed(2)} DKK {labels.perMinute}{s.serviceFee > 0 && ` + ${s.serviceFee.toFixed(2)} DKK ${labels.serviceFee}`}</span>
                 </div>
               </div>
               <Button

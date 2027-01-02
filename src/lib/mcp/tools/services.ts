@@ -131,7 +131,7 @@ export function registerServiceTools(server: McpServer): void {
           code: s.code,
           location: s.location,
           hardware: { source: s.source, switchEntityId: s.switchEntityId, mqttPrefix: s.mqttPrefix, mqttComponent: s.mqttComponent },
-          pricing: { pricePerMinute: s.pricePerMinute, minMinutes: s.minMinutes, maxMinutes: s.maxMinutes },
+          pricing: { pricePerMinute: s.pricePerMinute, serviceFee: s.serviceFee, minMinutes: s.minMinutes, maxMinutes: s.maxMinutes },
           current: s.sessions.map((x) => ({
             id: x.id,
             status: x.status,
